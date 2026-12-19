@@ -31,6 +31,7 @@ export function displayChineseText(value?: string | null) {
   return value
     .replace(/^External Systems$/i, "外部系统")
     .replace(/^Operations Center$/i, "运营中心")
+    .replace(/^System Governance$/i, "系统治理")
     .replace(/^Audit Trail$/i, "审计日志")
     .replace(/^Operational Control$/i, "运营控制")
     .replace(/^Service Analytics$/i, "服务统计")
@@ -78,6 +79,7 @@ export function displayChineseText(value?: string | null) {
     .replace(/FINAL E2E shared light issue ([ABC]) \[([^\]]+)\]/gi, "最终验收：共享灯具问题 $1 [$2]")
     .replace(/FINAL E2E future estimate \[([^\]]+)\]/gi, "最终验收：未来时长估计 [$1]")
     .replace(/Final DormFix end-to-end acceptance test\.?/gi, "最终 DormFix 端到端验收测试。")
+    .replace(/Repair execution timing and part consumption test\.?/gi, "维修执行时间与配件消耗测试。")
     .replace(/Step 12 shared public-area issue ([ABC])/gi, "第 12 步：公共区域共享问题 $1")
     .replace(/Step 12 shared public-area repair/gi, "第 12 步：公共区域共享维修")
     .replace(/Step 6 test: learned estimate snapshot/gi, "第 6 步：动态估计快照测试")
@@ -259,8 +261,8 @@ export function Metric({
       </div>
       <div>
         <strong>{value}</strong>
-        <span>{label}</span>
-        <small>{note}</small>
+        <span>{displayChineseText(label)}</span>
+        <small>{displayChineseText(note)}</small>
       </div>
     </article>
   );
