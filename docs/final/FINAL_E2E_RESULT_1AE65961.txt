@@ -1,0 +1,18 @@
+DormFix 1.4.0 Final E2E Result
+
+Command: npm run test:final
+Date: 2026-12-19
+Run ID: 1AE65961
+Request A: MR-20261219-06D51FA6
+Request B: MR-20261219-BC339784
+Closed WorkOrder: WO-20261219-491BC481
+Worker: 王师傅 / worker.wang@dormfix.local
+Historical estimate: 38 min
+Actual active repair: 60 min
+Learned estimate: 41 min
+Future snapshot: 41 min
+Audit events: 11
+Integration mappings: 18
+
+Result: FINAL E2E PASSED
+Coverage: four-role login, sync, evidence, duplicate hint, shared WorkOrder, dispatch, repair, failed verification, rework, closure, duration learning, notifications, Navi, analytics, audit, authorization and route fallback.

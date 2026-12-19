@@ -1,0 +1,31 @@
+DormFix Step 11 - React UI
+
+Backend read/query endpoints:
+- apps/api/src/modules/dispatch/dispatch.controller.ts
+- apps/api/src/modules/dispatch/dispatch.service.ts
+- apps/api/src/modules/maintenance-request/maintenance-request.routes.ts
+- apps/api/src/modules/maintenance-request/maintenance-request.controller.ts
+- apps/api/src/modules/maintenance-request/maintenance-request.service.ts
+- apps/api/src/modules/work-order/work-order.routes.ts
+- apps/api/src/modules/work-order/work-order.controller.ts
+- apps/api/src/modules/work-order/work-order.service.ts
+- apps/api/src/modules/work-order/work-order.repository.ts
+
+Frontend:
+- apps/web/src/app/App.tsx
+- apps/web/src/app/api.ts
+- apps/web/src/app/auth.tsx
+- apps/web/src/app/types.ts
+- apps/web/src/components/AppShell.tsx
+- apps/web/src/components/NaviAssistant.tsx
+- apps/web/src/pages/pages.tsx
+- apps/web/src/styles/global.css
+
+Testing:
+- scripts/test-step11.ps1
+- docs/testing/STEP11_UI_TEST.md
+
+Root:
+- package.json
+
+No Prisma schema change. No migration required.

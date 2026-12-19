@@ -1,0 +1,27 @@
+DormFix Step 9 changed/new files
+
+Modified:
+- package.json
+- .env.example
+- apps/api/src/app.ts
+- apps/api/src/config/env.ts
+- apps/api/src/server.ts
+
+New:
+- apps/api/src/modules/notification/notification.schema.ts
+- apps/api/src/modules/notification/notification.service.ts
+- apps/api/src/modules/notification/notification.controller.ts
+- apps/api/src/modules/notification/notification.routes.ts
+- apps/api/src/modules/audit/audit.schema.ts
+- apps/api/src/modules/audit/audit.service.ts
+- apps/api/src/modules/audit/audit.controller.ts
+- apps/api/src/modules/audit/audit.routes.ts
+- apps/api/src/modules/operations/operations.schema.ts
+- apps/api/src/modules/operations/operations.service.ts
+- apps/api/src/modules/operations/operations.controller.ts
+- apps/api/src/modules/operations/operations.routes.ts
+- apps/api/src/workers/operations.worker.ts
+- scripts/test-step9.ps1
+- docs/testing/STEP9_OPERATIONS_NOTIFICATION_AUDIT_TEST.md
+
+Database migration: NOT REQUIRED.

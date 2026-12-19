@@ -1,0 +1,919 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../apps/api/src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ============================================================
+// Enums
+// ============================================================
+
+enum UserRole {
+  STUDENT
+  HOUSING_ADMIN
+  MAINTENANCE_WORKER
+  SYSTEM_ADMIN
+}
+
+enum AccountStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+enum ExternalSystem {
+  HOUSING
+  STAFF
+  INVENTORY
+  CALENDAR
+}
+
+enum ExternalEntityType {
+  USER
+  DORMITORY
+  FLOOR
+  ROOM
+  PUBLIC_AREA
+  OCCUPANCY
+  WORKER
+  PART
+}
+
+enum SyncType {
+  FULL
+  INCREMENTAL
+}
+
+enum SyncStatus {
+  PENDING
+  RUNNING
+  SUCCEEDED
+  PARTIALLY_SUCCEEDED
+  FAILED
+}
+
+enum SyncAction {
+  CREATED
+  UPDATED
+  SKIPPED
+  CONFLICT
+  FAILED
+}
+
+enum MaintenanceRequestStatus {
+  SUBMITTED
+  UNDER_REVIEW
+  ACCEPTED
+  REJECTED
+  LINKED
+  CANCELLED
+}
+
+enum Priority {
+  LOW
+  MEDIUM
+  HIGH
+  EMERGENCY
+}
+
+enum WorkOrderStatus {
+  CREATED
+  ASSIGNED
+  SCHEDULED
+  IN_PROGRESS
+  WAITING_FOR_PARTS
+  COMPLETED
+  PENDING_VERIFICATION
+  CLOSED
+  CANCELLED
+}
+
+enum AssignmentStatus {
+  ACTIVE
+  REASSIGNED
+  CANCELLED
+  COMPLETED
+}
+
+enum AvailabilityStatus {
+  AVAILABLE
+  UNAVAILABLE
+  LEAVE
+}
+
+enum ReservationStatus {
+  RESERVED
+  RELEASED
+  CONSUMED
+  CANCELLED
+}
+
+enum RepairRecordResult {
+  IN_PROGRESS
+  WORK_COMPLETED
+  PAUSED
+  WAITING_FOR_PARTS
+  FAILED
+}
+
+enum VerificationResult {
+  PASSED
+  FAILED
+}
+
+enum AttachmentKind {
+  REQUEST_EVIDENCE
+  REPAIR_BEFORE
+  REPAIR_AFTER
+  VERIFICATION
+  OTHER
+}
+
+enum NotificationType {
+  REQUEST_UPDATE
+  ASSIGNMENT
+  SCHEDULE
+  REPAIR_UPDATE
+  VERIFICATION
+  SYSTEM
+}
+
+// ============================================================
+// Identity, dormitory master data and external synchronization
+// ============================================================
+
+model User {
+  id            String        @id @default(uuid())
+  email         String        @unique
+  passwordHash  String
+  displayName   String
+  role          UserRole
+  status        AccountStatus @default(ACTIVE)
+  studentNumber String?       @unique
+  phone         String?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  occupancies              Occupancy[]
+  maintenanceRequests      MaintenanceRequest[] @relation("RequestRequester")
+  reviewedRequests         MaintenanceRequest[] @relation("RequestReviewer")
+  createdWorkOrders        WorkOrder[]          @relation("WorkOrderCreator")
+  linkedRequestWorkOrders  RequestWorkOrder[]   @relation("RequestWorkOrderLinker")
+  repairPlans              RepairPlan[]         @relation("RepairPlanner")
+  assignmentsMade          WorkAssignment[]     @relation("AssignmentAdmin")
+  verifications            VerificationRecord[] @relation("VerificationAdmin")
+  uploadedAttachments      Attachment[]         @relation("AttachmentUploader")
+  notifications            Notification[]
+  auditEvents              AuditEvent[]         @relation("AuditActor")
+  externalMappings         ExternalEntityMapping[]
+  workerProfile            MaintenanceWorkerProfile?
+  dispatchRecommendationRuns DispatchRecommendationRun[] @relation("DispatchGeneratedBy")
+  authSessions              AuthSession[]
+
+  @@index([role, status])
+}
+
+
+model AuthSession {
+  id               String   @id @default(uuid())
+  userId           String
+  accessTokenHash  String   @unique
+  refreshTokenHash String   @unique
+  accessExpiresAt  DateTime
+  refreshExpiresAt DateTime
+  revokedAt        DateTime?
+  lastUsedAt       DateTime?
+  userAgent        String?
+  ipAddress        String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([accessExpiresAt])
+  @@index([refreshExpiresAt])
+}
+
+model Dormitory {
+  id        String   @id @default(uuid())
+  code      String   @unique
+  name      String
+  address   String?
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  floors             Floor[]
+  publicAreas        PublicArea[]
+  inventoryLocations InventoryLocation[]
+  workerProfiles     MaintenanceWorkerProfile[] @relation("WorkerHomeDormitory")
+}
+
+model Floor {
+  id           String   @id @default(uuid())
+  dormitoryId  String
+  floorNumber  Int
+  label        String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  dormitory    Dormitory   @relation(fields: [dormitoryId], references: [id], onDelete: Cascade)
+  rooms        Room[]
+  publicAreas  PublicArea[]
+
+  @@unique([dormitoryId, floorNumber])
+  @@index([dormitoryId])
+}
+
+model Room {
+  id          String   @id @default(uuid())
+  floorId     String
+  roomNumber  String
+  capacity    Int      @default(4)
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  floor       Floor       @relation(fields: [floorId], references: [id], onDelete: Cascade)
+  occupancies Occupancy[]
+  requests    MaintenanceRequest[]
+  workOrders  WorkOrder[]
+
+  @@unique([floorId, roomNumber])
+  @@index([floorId])
+}
+
+model PublicArea {
+  id           String   @id @default(uuid())
+  dormitoryId  String
+  floorId      String?
+  code         String   @unique
+  name         String
+  description  String?
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  dormitory    Dormitory @relation(fields: [dormitoryId], references: [id], onDelete: Cascade)
+  floor        Floor?    @relation(fields: [floorId], references: [id], onDelete: SetNull)
+  requests     MaintenanceRequest[]
+  workOrders   WorkOrder[]
+
+  @@index([dormitoryId])
+  @@index([floorId])
+}
+
+model Occupancy {
+  id         String   @id @default(uuid())
+  studentId  String
+  roomId     String
+  startDate  DateTime @db.Date
+  endDate    DateTime? @db.Date
+  active     Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  student    User     @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  room       Room     @relation(fields: [roomId], references: [id], onDelete: Restrict)
+
+  @@unique([studentId, roomId, startDate], name: "student_room_start")
+  @@index([studentId, active])
+  @@index([roomId, active])
+}
+
+model ExternalEntityMapping {
+  id             String             @id @default(uuid())
+  externalSystem ExternalSystem
+  entityType     ExternalEntityType
+  externalKey    String
+  internalId     String
+  userId         String?
+  metadata       Json?
+  syncedAt       DateTime           @default(now())
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  user           User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@unique([externalSystem, entityType, externalKey])
+  @@index([entityType, internalId])
+  @@index([userId])
+}
+
+model SyncJob {
+  id             String         @id @default(uuid())
+  externalSystem ExternalSystem
+  syncType       SyncType
+  status         SyncStatus     @default(PENDING)
+  startedAt      DateTime?
+  finishedAt     DateTime?
+  processedCount Int            @default(0)
+  successCount   Int            @default(0)
+  failureCount   Int            @default(0)
+  summary        Json?
+  createdAt      DateTime       @default(now())
+
+  logs           SyncLog[]
+
+  @@index([externalSystem, createdAt])
+  @@index([status])
+}
+
+model SyncLog {
+  id          String     @id @default(uuid())
+  syncJobId   String
+  entityType  ExternalEntityType
+  externalKey String?
+  action      SyncAction
+  message     String?
+  payload     Json?
+  createdAt   DateTime   @default(now())
+
+  syncJob     SyncJob    @relation(fields: [syncJobId], references: [id], onDelete: Cascade)
+
+  @@index([syncJobId])
+  @@index([entityType, externalKey])
+}
+
+// ============================================================
+// Maintenance request and work-order lifecycle
+// ============================================================
+
+model MaintenanceRequest {
+  id                 String                   @id @default(uuid())
+  requestNo          String                   @unique
+  requesterId        String
+  roomId             String?
+  publicAreaId       String?
+  categoryId         String
+  repairTypeId       String?
+  title              String
+  description        String
+  reportedUrgency    Priority                 @default(MEDIUM)
+  status             MaintenanceRequestStatus @default(SUBMITTED)
+  preferredStartAt   DateTime?
+  preferredEndAt     DateTime?
+  reviewerId         String?
+  reviewedAt         DateTime?
+  rejectionReason    String?
+  cancelledAt        DateTime?
+  createdAt          DateTime                 @default(now())
+  updatedAt          DateTime                 @updatedAt
+
+  requester          User           @relation("RequestRequester", fields: [requesterId], references: [id], onDelete: Restrict)
+  reviewer           User?          @relation("RequestReviewer", fields: [reviewerId], references: [id], onDelete: SetNull)
+  room               Room?          @relation(fields: [roomId], references: [id], onDelete: Restrict)
+  publicArea         PublicArea?    @relation(fields: [publicAreaId], references: [id], onDelete: Restrict)
+  category           RepairCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  repairType         RepairType?    @relation(fields: [repairTypeId], references: [id], onDelete: SetNull)
+  attachments        Attachment[]
+  statusHistory      RequestStatusHistory[]
+  workOrderLinks     RequestWorkOrder[]
+
+  @@index([requesterId, createdAt])
+  @@index([status, createdAt])
+  @@index([roomId, status])
+  @@index([publicAreaId, status])
+  @@index([categoryId, status])
+}
+
+model RequestStatusHistory {
+  id          String                   @id @default(uuid())
+  requestId   String
+  fromStatus  MaintenanceRequestStatus?
+  toStatus    MaintenanceRequestStatus
+  changedById String?
+  reason      String?
+  createdAt   DateTime                 @default(now())
+
+  request     MaintenanceRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@index([requestId, createdAt])
+}
+
+model WorkOrder {
+  id                         String          @id @default(uuid())
+  workOrderNo                String          @unique
+  createdById                String
+  roomId                     String?
+  publicAreaId               String?
+  repairTypeId               String
+  title                      String
+  description                String?
+  priority                   Priority        @default(MEDIUM)
+  status                     WorkOrderStatus @default(CREATED)
+  estimatedDurationMinutes   Int
+  scheduledDurationMinutes   Int?
+  actualRepairDurationMinutes Int?
+  estimatedResolutionAt      DateTime?
+  targetCompletionAt         DateTime?
+  version                    Int             @default(1)
+  createdAt                  DateTime        @default(now())
+  updatedAt                  DateTime        @updatedAt
+  closedAt                   DateTime?
+
+  createdBy                  User               @relation("WorkOrderCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  room                       Room?              @relation(fields: [roomId], references: [id], onDelete: Restrict)
+  publicArea                 PublicArea?        @relation(fields: [publicAreaId], references: [id], onDelete: Restrict)
+  repairType                 RepairType         @relation(fields: [repairTypeId], references: [id], onDelete: Restrict)
+  requestLinks               RequestWorkOrder[]
+  repairPlan                 RepairPlan?
+  skillRequirements          WorkOrderSkillRequirement[]
+  partRequirements           WorkOrderPartRequirement[]
+  assignments                WorkAssignment[]
+  repairRecords              RepairRecord[]
+  verifications              VerificationRecord[]
+  statusHistory              WorkOrderStatusHistory[]
+  partReservations           PartReservation[]
+  dispatchRuns               DispatchRecommendationRun[]
+  repairTimeProfileUpdates   RepairTimeProfileUpdate[]
+
+  @@index([status, priority])
+  @@index([repairTypeId, status])
+  @@index([roomId])
+  @@index([publicAreaId])
+  @@index([targetCompletionAt])
+}
+
+model RequestWorkOrder {
+  id           String   @id @default(uuid())
+  requestId    String
+  workOrderId  String
+  linkedById   String
+  reason       String?
+  active       Boolean  @default(true)
+  linkedAt     DateTime @default(now())
+  unlinkedAt   DateTime?
+
+  request      MaintenanceRequest @relation(fields: [requestId], references: [id], onDelete: Restrict)
+  workOrder    WorkOrder          @relation(fields: [workOrderId], references: [id], onDelete: Restrict)
+  linkedBy     User               @relation("RequestWorkOrderLinker", fields: [linkedById], references: [id], onDelete: Restrict)
+
+  @@index([requestId, active])
+  @@index([workOrderId, active])
+  @@index([linkedById])
+}
+
+model RepairPlan {
+  id                String   @id @default(uuid())
+  workOrderId       String   @unique
+  plannedById       String
+  scheduledStartAt  DateTime?
+  scheduledEndAt    DateTime?
+  partsReady        Boolean  @default(false)
+  skillsReady       Boolean  @default(false)
+  notes             String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  workOrder         WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+  plannedBy         User      @relation("RepairPlanner", fields: [plannedById], references: [id], onDelete: Restrict)
+
+  @@index([plannedById])
+}
+
+// ============================================================
+// Repair taxonomy, worker skills and adaptive duration estimates
+// ============================================================
+
+model RepairCategory {
+  id          String   @id @default(uuid())
+  code        String   @unique
+  name        String
+  description String?
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  repairTypes RepairType[]
+  requests    MaintenanceRequest[]
+}
+
+model RepairType {
+  id              String   @id @default(uuid())
+  categoryId      String
+  code            String   @unique
+  name            String
+  description     String?
+  defaultPriority Priority @default(MEDIUM)
+  active          Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  category        RepairCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  requests        MaintenanceRequest[]
+  workOrders      WorkOrder[]
+  requiredSkills  RepairTypeSkill[]
+  timeProfile     RepairTimeProfile?
+
+  @@index([categoryId])
+}
+
+model Skill {
+  id          String   @id @default(uuid())
+  code        String   @unique
+  name        String
+  description String?
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  repairTypes      RepairTypeSkill[]
+  workers          WorkerSkill[]
+  workOrderRequirements WorkOrderSkillRequirement[]
+}
+
+model RepairTypeSkill {
+  id           String @id @default(uuid())
+  repairTypeId String
+  skillId      String
+  required     Boolean @default(true)
+  weight       Int     @default(100)
+
+  repairType   RepairType @relation(fields: [repairTypeId], references: [id], onDelete: Cascade)
+  skill        Skill      @relation(fields: [skillId], references: [id], onDelete: Restrict)
+
+  @@unique([repairTypeId, skillId])
+  @@index([skillId])
+}
+
+model MaintenanceWorkerProfile {
+  id                String   @id @default(uuid())
+  userId            String   @unique
+  externalStaffId   String?  @unique
+  homeDormitoryId   String?
+  active             Boolean  @default(true)
+  maxDailyMinutes    Int      @default(480)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  user               User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  homeDormitory      Dormitory? @relation("WorkerHomeDormitory", fields: [homeDormitoryId], references: [id], onDelete: SetNull)
+  skills             WorkerSkill[]
+  availability       WorkerAvailability[]
+  assignments        WorkAssignment[]
+  repairRecords      RepairRecord[]
+  dispatchCandidates DispatchCandidate[]
+
+  @@index([homeDormitoryId])
+  @@index([active])
+}
+
+model WorkerSkill {
+  id              String   @id @default(uuid())
+  workerProfileId String
+  skillId         String
+  proficiency     Int      @default(1)
+  certified       Boolean  @default(false)
+  validUntil      DateTime?
+  createdAt       DateTime @default(now())
+
+  workerProfile   MaintenanceWorkerProfile @relation(fields: [workerProfileId], references: [id], onDelete: Cascade)
+  skill           Skill                    @relation(fields: [skillId], references: [id], onDelete: Restrict)
+
+  @@unique([workerProfileId, skillId])
+  @@index([skillId])
+}
+
+model WorkerAvailability {
+  id              String             @id @default(uuid())
+  workerProfileId String
+  startAt         DateTime
+  endAt           DateTime
+  status          AvailabilityStatus @default(AVAILABLE)
+  source          String             @default("DORMFIX")
+  notes           String?
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+
+  workerProfile   MaintenanceWorkerProfile @relation(fields: [workerProfileId], references: [id], onDelete: Cascade)
+
+  @@unique([workerProfileId, startAt, endAt], name: "worker_availability_slot")
+  @@index([workerProfileId, startAt, endAt])
+}
+
+model WorkOrderSkillRequirement {
+  id          String  @id @default(uuid())
+  workOrderId String
+  skillId     String
+  required    Boolean @default(true)
+  weight      Int     @default(100)
+
+  workOrder   WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+  skill       Skill     @relation(fields: [skillId], references: [id], onDelete: Restrict)
+
+  @@unique([workOrderId, skillId])
+  @@index([skillId])
+}
+
+model RepairTimeProfile {
+  id                     String   @id @default(uuid())
+  repairTypeId           String   @unique
+  initialEstimateMinutes Int
+  currentEstimateMinutes Int
+  sampleCount            Int      @default(0)
+  averageDurationMinutes Float?
+  medianDurationMinutes  Float?
+  ewmaAlpha              Float    @default(0.2)
+  lastUpdatedAt          DateTime @default(now())
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+
+  repairType             RepairType @relation(fields: [repairTypeId], references: [id], onDelete: Cascade)
+  updates                RepairTimeProfileUpdate[]
+}
+
+model RepairTimeProfileUpdate {
+  id                    String   @id @default(uuid())
+  profileId             String
+  sourceWorkOrderId     String?  @unique
+  oldEstimateMinutes    Int
+  actualDurationMinutes Int
+  newEstimateMinutes    Int
+  sampleCountAfter      Int
+  algorithm             String   @default("EWMA")
+  alphaUsed             Float    @default(0.2)
+  createdAt             DateTime @default(now())
+
+  profile               RepairTimeProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  sourceWorkOrder       WorkOrder?        @relation(fields: [sourceWorkOrderId], references: [id], onDelete: SetNull)
+
+  @@index([profileId, createdAt])
+}
+
+// ============================================================
+// Inventory and parts support
+// ============================================================
+
+model Part {
+  id          String   @id @default(uuid())
+  code        String   @unique
+  name        String
+  unit        String   @default("piece")
+  category    String?
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  stocks         InventoryStock[]
+  requirements   WorkOrderPartRequirement[]
+  consumptions   PartConsumption[]
+}
+
+model InventoryLocation {
+  id           String   @id @default(uuid())
+  code         String   @unique
+  name         String
+  dormitoryId  String?
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  dormitory    Dormitory?      @relation(fields: [dormitoryId], references: [id], onDelete: SetNull)
+  stocks       InventoryStock[]
+
+  @@index([dormitoryId])
+}
+
+model InventoryStock {
+  id                  String   @id @default(uuid())
+  inventoryLocationId String
+  partId              String
+  quantityOnHand      Int      @default(0)
+  quantityReserved    Int      @default(0)
+  reorderLevel        Int      @default(0)
+  updatedAt           DateTime @updatedAt
+  createdAt           DateTime @default(now())
+
+  inventoryLocation   InventoryLocation @relation(fields: [inventoryLocationId], references: [id], onDelete: Cascade)
+  part                Part              @relation(fields: [partId], references: [id], onDelete: Restrict)
+  reservations        PartReservation[]
+  consumptions        PartConsumption[]
+
+  @@unique([inventoryLocationId, partId], name: "stock_part_location")
+  @@index([partId])
+}
+
+model WorkOrderPartRequirement {
+  id               String  @id @default(uuid())
+  workOrderId      String
+  partId           String
+  quantityRequired Int
+  required         Boolean @default(true)
+  notes            String?
+
+  workOrder        WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+  part             Part      @relation(fields: [partId], references: [id], onDelete: Restrict)
+
+  @@unique([workOrderId, partId])
+  @@index([partId])
+}
+
+model PartReservation {
+  id          String            @id @default(uuid())
+  workOrderId String
+  stockId     String
+  quantity    Int
+  status      ReservationStatus @default(RESERVED)
+  reservedAt  DateTime          @default(now())
+  releasedAt  DateTime?
+
+  workOrder   WorkOrder      @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+  stock       InventoryStock @relation(fields: [stockId], references: [id], onDelete: Restrict)
+
+  @@index([workOrderId, status])
+  @@index([stockId, status])
+}
+
+// ============================================================
+// Dispatch, repair execution and verification
+// ============================================================
+
+model DispatchRecommendationRun {
+  id               String   @id @default(uuid())
+  workOrderId      String
+  generatedById    String
+  algorithmVersion String   @default("RULES_V1")
+  generatedAt      DateTime @default(now())
+  contextSnapshot  Json?
+
+  workOrder        WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+  generatedBy      User      @relation("DispatchGeneratedBy", fields: [generatedById], references: [id], onDelete: Restrict)
+  candidates       DispatchCandidate[]
+
+  @@index([workOrderId, generatedAt])
+}
+
+model DispatchCandidate {
+  id                  String @id @default(uuid())
+  recommendationRunId String
+  workerProfileId     String
+  rank                Int
+  skillScore          Float
+  availabilityScore   Float
+  workloadScore       Float
+  locationScore       Float
+  partsReadinessScore Float
+  totalScore          Float
+  explanation         Json?
+
+  recommendationRun   DispatchRecommendationRun @relation(fields: [recommendationRunId], references: [id], onDelete: Cascade)
+  workerProfile       MaintenanceWorkerProfile   @relation(fields: [workerProfileId], references: [id], onDelete: Restrict)
+
+  @@unique([recommendationRunId, workerProfileId])
+  @@index([recommendationRunId, rank])
+  @@index([workerProfileId])
+}
+
+model WorkAssignment {
+  id               String           @id @default(uuid())
+  workOrderId      String
+  workerProfileId  String
+  assignedById     String
+  status           AssignmentStatus @default(ACTIVE)
+  assignedAt       DateTime         @default(now())
+  scheduledStartAt DateTime?
+  scheduledEndAt   DateTime?
+  notes            String?
+  endedAt          DateTime?
+
+  workOrder        WorkOrder               @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+  workerProfile    MaintenanceWorkerProfile @relation(fields: [workerProfileId], references: [id], onDelete: Restrict)
+  assignedBy       User                    @relation("AssignmentAdmin", fields: [assignedById], references: [id], onDelete: Restrict)
+
+  @@index([workOrderId, status])
+  @@index([workerProfileId, status])
+  @@index([scheduledStartAt, scheduledEndAt])
+}
+
+model RepairRecord {
+  id                  String             @id @default(uuid())
+  workOrderId         String
+  workerProfileId     String
+  startedAt           DateTime
+  endedAt             DateTime?
+  actualRepairMinutes Int?
+  result              RepairRecordResult
+  workDescription     String
+  pauseReason         String?
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+
+  workOrder           WorkOrder               @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+  workerProfile       MaintenanceWorkerProfile @relation(fields: [workerProfileId], references: [id], onDelete: Restrict)
+  partConsumptions    PartConsumption[]
+  attachments         Attachment[]
+
+  @@index([workOrderId, startedAt])
+  @@index([workerProfileId, startedAt])
+}
+
+model PartConsumption {
+  id             String   @id @default(uuid())
+  repairRecordId String
+  partId         String
+  stockId        String?
+  quantity       Int
+  consumedAt     DateTime @default(now())
+
+  repairRecord   RepairRecord    @relation(fields: [repairRecordId], references: [id], onDelete: Cascade)
+  part           Part            @relation(fields: [partId], references: [id], onDelete: Restrict)
+  stock          InventoryStock? @relation(fields: [stockId], references: [id], onDelete: SetNull)
+
+  @@index([repairRecordId])
+  @@index([partId])
+}
+
+model VerificationRecord {
+  id           String             @id @default(uuid())
+  workOrderId  String
+  verifierId   String
+  result       VerificationResult
+  notes        String?
+  verifiedAt   DateTime           @default(now())
+  createdAt    DateTime           @default(now())
+
+  workOrder    WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+  verifier     User      @relation("VerificationAdmin", fields: [verifierId], references: [id], onDelete: Restrict)
+  attachments  Attachment[]
+
+  @@index([workOrderId, verifiedAt])
+  @@index([verifierId])
+}
+
+model WorkOrderStatusHistory {
+  id          String           @id @default(uuid())
+  workOrderId String
+  fromStatus  WorkOrderStatus?
+  toStatus    WorkOrderStatus
+  changedById String?
+  reason      String?
+  createdAt   DateTime         @default(now())
+
+  workOrder   WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+
+  @@index([workOrderId, createdAt])
+}
+
+// ============================================================
+// Attachments, notification and audit
+// ============================================================
+
+model Attachment {
+  id                   String         @id @default(uuid())
+  uploadedById         String
+  maintenanceRequestId String?
+  repairRecordId       String?
+  verificationRecordId String?
+  kind                 AttachmentKind @default(OTHER)
+  originalName         String
+  storageKey           String         @unique
+  mimeType             String
+  sizeBytes            Int
+  createdAt            DateTime       @default(now())
+
+  uploadedBy           User                @relation("AttachmentUploader", fields: [uploadedById], references: [id], onDelete: Restrict)
+  maintenanceRequest   MaintenanceRequest? @relation(fields: [maintenanceRequestId], references: [id], onDelete: Cascade)
+  repairRecord         RepairRecord?       @relation(fields: [repairRecordId], references: [id], onDelete: Cascade)
+  verificationRecord   VerificationRecord? @relation(fields: [verificationRecordId], references: [id], onDelete: Cascade)
+
+  @@index([maintenanceRequestId])
+  @@index([repairRecordId])
+  @@index([verificationRecordId])
+}
+
+model Notification {
+  id          String           @id @default(uuid())
+  recipientId String
+  type        NotificationType
+  title       String
+  body        String
+  route       String?
+  readAt      DateTime?
+  createdAt   DateTime         @default(now())
+
+  recipient   User @relation(fields: [recipientId], references: [id], onDelete: Cascade)
+
+  @@index([recipientId, readAt, createdAt])
+}
+
+model AuditEvent {
+  id         String   @id @default(uuid())
+  actorId    String?
+  action     String
+  entityType String
+  entityId   String
+  beforeData Json?
+  afterData  Json?
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  actor      User? @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId, createdAt])
+  @@index([actorId, createdAt])
+}

@@ -1,0 +1,718 @@
+import {
+  AccountStatus,
+  AssignmentStatus,
+  AvailabilityStatus,
+  NotificationType,
+  ReservationStatus,
+  UserRole,
+  WorkOrderStatus,
+  type Prisma,
+} from "../../generated/prisma/client";
+import { prisma } from "../../config/database";
+import { env } from "../../config/env";
+import type { RequestActor } from "../../types/auth";
+import { HttpError } from "../../utils/http-error";
+import { dayRangeInTimeZone } from "../../utils/time-zone";
+import { findWorkOrderDetail } from "../work-order/work-order.repository";
+import type { AssignWorkOrderInput, GenerateDispatchRecommendationInput } from "./dispatch.schema";
+
+const SCORE_WEIGHTS = {
+  skill: 0.4,
+  availability: 0.25,
+  workload: 0.2,
+  location: 0.1,
+  partsReadiness: 0.05,
+} as const;
+
+function addMinutes(value: Date, minutes: number) {
+  return new Date(value.getTime() + minutes * 60_000);
+}
+
+function roundScore(value: number) {
+  return Math.round(value * 100) / 100;
+}
+
+async function getDispatchableWorkOrder(workOrderId: string) {
+  const workOrder = await prisma.workOrder.findUnique({
+    where: { id: workOrderId },
+    include: {
+      repairPlan: true,
+      room: { include: { floor: true } },
+      publicArea: true,
+      skillRequirements: { include: { skill: true } },
+      partRequirements: { include: { part: true } },
+      assignments: { where: { status: AssignmentStatus.ACTIVE } },
+    },
+  });
+
+  if (!workOrder) {
+    throw new HttpError(404, "WORK_ORDER_NOT_FOUND", "The WorkOrder does not exist.");
+  }
+
+  if (!workOrder.repairPlan) {
+    throw new HttpError(409, "REPAIR_PLAN_REQUIRED", "A RepairPlan is required before dispatch.");
+  }
+
+  if (
+    workOrder.status !== WorkOrderStatus.CREATED &&
+    workOrder.status !== WorkOrderStatus.ASSIGNED &&
+    workOrder.status !== WorkOrderStatus.SCHEDULED
+  ) {
+    throw new HttpError(
+      409,
+      "WORK_ORDER_NOT_DISPATCHABLE",
+      `A WorkOrder in ${workOrder.status} status cannot be dispatched.`,
+    );
+  }
+
+  return workOrder;
+}
+
+function targetDormitoryId(workOrder: Awaited<ReturnType<typeof getDispatchableWorkOrder>>) {
+  return workOrder.room?.floor.dormitoryId ?? workOrder.publicArea?.dormitoryId ?? null;
+}
+
+function calculateSkillScore(
+  requiredSkillIds: string[],
+  workerSkills: Array<{
+    skillId: string;
+    proficiency: number;
+    certified: boolean;
+    validUntil: Date | null;
+  }>,
+  at: Date,
+) {
+  if (requiredSkillIds.length === 0) {
+    return { score: 100, missingSkillIds: [] as string[] };
+  }
+
+  const validSkills = workerSkills.filter(
+    (entry) => entry.certified && (!entry.validUntil || entry.validUntil >= at),
+  );
+  const bySkill = new Map(validSkills.map((entry) => [entry.skillId, entry]));
+  const missingSkillIds = requiredSkillIds.filter((skillId) => !bySkill.has(skillId));
+
+  if (missingSkillIds.length > 0) {
+    const coverage = (requiredSkillIds.length - missingSkillIds.length) / requiredSkillIds.length;
+    return { score: roundScore(coverage * 50), missingSkillIds };
+  }
+
+  const averageProficiency =
+    requiredSkillIds.reduce((sum, skillId) => sum + (bySkill.get(skillId)?.proficiency ?? 1), 0) /
+    requiredSkillIds.length;
+
+  return {
+    // Proficiency 1/2/3 maps to 80/90/100 while still requiring certification.
+    score: roundScore(Math.min(100, 70 + averageProficiency * 10)),
+    missingSkillIds,
+  };
+}
+
+function calculateAvailabilityScore(
+  slots: Array<{ startAt: Date; endAt: Date; status: AvailabilityStatus }>,
+  assignmentConflicts: number,
+  desiredStartAt: Date,
+  desiredEndAt: Date,
+) {
+  const hasCoveringAvailableSlot = slots.some(
+    (slot) =>
+      slot.status === AvailabilityStatus.AVAILABLE &&
+      slot.startAt <= desiredStartAt &&
+      slot.endAt >= desiredEndAt,
+  );
+
+  const hasBlockingSlot = slots.some(
+    (slot) =>
+      slot.status !== AvailabilityStatus.AVAILABLE &&
+      slot.startAt < desiredEndAt &&
+      slot.endAt > desiredStartAt,
+  );
+
+  if (!hasCoveringAvailableSlot || hasBlockingSlot || assignmentConflicts > 0) return 0;
+  return 100;
+}
+
+async function calculateWorkloadScore(
+  workerProfileId: string,
+  maxDailyMinutes: number,
+  desiredStartAt: Date,
+) {
+  const { start, end } = dayRangeInTimeZone(desiredStartAt, env.businessTimeZone);
+  const assignments = await prisma.workAssignment.findMany({
+    where: {
+      workerProfileId,
+      status: AssignmentStatus.ACTIVE,
+      scheduledStartAt: { gte: start, lt: end },
+    },
+    include: {
+      workOrder: {
+        select: {
+          scheduledDurationMinutes: true,
+          estimatedDurationMinutes: true,
+        },
+      },
+    },
+  });
+
+  const assignedMinutes = assignments.reduce(
+    (sum, assignment) =>
+      sum +
+      (assignment.workOrder.scheduledDurationMinutes ??
+        assignment.workOrder.estimatedDurationMinutes),
+    0,
+  );
+  const safeCapacity = Math.max(1, maxDailyMinutes);
+  const utilization = Math.min(1, assignedMinutes / safeCapacity);
+
+  return {
+    assignedMinutes,
+    score: roundScore((1 - utilization) * 100),
+  };
+}
+
+export async function generateDispatchRecommendations(
+  actor: RequestActor,
+  workOrderId: string,
+  input: GenerateDispatchRecommendationInput,
+) {
+  const workOrder = await getDispatchableWorkOrder(workOrderId);
+  const durationMinutes = workOrder.scheduledDurationMinutes ?? workOrder.estimatedDurationMinutes;
+  const desiredEndAt = addMinutes(input.desiredStartAt, durationMinutes);
+  const requiredSkillIds = workOrder.skillRequirements
+    .filter((entry) => entry.required)
+    .map((entry) => entry.skillId);
+  const dormitoryId = targetDormitoryId(workOrder);
+
+  const workers = await prisma.maintenanceWorkerProfile.findMany({
+    where: {
+      active: true,
+      user: {
+        role: UserRole.MAINTENANCE_WORKER,
+        status: AccountStatus.ACTIVE,
+      },
+    },
+    include: {
+      user: {
+        select: { id: true, email: true, displayName: true },
+      },
+      homeDormitory: {
+        select: { id: true, code: true, name: true },
+      },
+      skills: {
+        include: { skill: true },
+      },
+      availability: {
+        where: {
+          startAt: { lt: desiredEndAt },
+          endAt: { gt: input.desiredStartAt },
+        },
+      },
+      assignments: {
+        where: {
+          status: AssignmentStatus.ACTIVE,
+          scheduledStartAt: { lt: desiredEndAt },
+          scheduledEndAt: { gt: input.desiredStartAt },
+        },
+        select: { id: true },
+      },
+    },
+  });
+
+  if (workers.length === 0) {
+    throw new HttpError(409, "NO_ACTIVE_WORKERS", "No active maintenance workers are available.");
+  }
+
+  const scored = await Promise.all(
+    workers.map(async (worker) => {
+      const skill = calculateSkillScore(requiredSkillIds, worker.skills, input.desiredStartAt);
+      const availabilityScore = calculateAvailabilityScore(
+        worker.availability,
+        worker.assignments.length,
+        input.desiredStartAt,
+        desiredEndAt,
+      );
+      const workload = await calculateWorkloadScore(
+        worker.id,
+        worker.maxDailyMinutes,
+        input.desiredStartAt,
+      );
+      const locationScore = dormitoryId
+        ? worker.homeDormitoryId === dormitoryId
+          ? 100
+          : worker.homeDormitoryId
+            ? 25
+            : 50
+        : 75;
+      const partsReadinessScore = workOrder.repairPlan?.partsReady ? 100 : 0;
+
+      const totalScore = roundScore(
+        skill.score * SCORE_WEIGHTS.skill +
+          availabilityScore * SCORE_WEIGHTS.availability +
+          workload.score * SCORE_WEIGHTS.workload +
+          locationScore * SCORE_WEIGHTS.location +
+          partsReadinessScore * SCORE_WEIGHTS.partsReadiness,
+      );
+
+      const eligible =
+        skill.missingSkillIds.length === 0 &&
+        availabilityScore > 0 &&
+        Boolean(workOrder.repairPlan?.partsReady);
+
+      return {
+        workerProfileId: worker.id,
+        worker: worker.user,
+        homeDormitory: worker.homeDormitory,
+        skillScore: skill.score,
+        availabilityScore,
+        workloadScore: workload.score,
+        locationScore,
+        partsReadinessScore,
+        totalScore,
+        eligible,
+        explanation: {
+          missingRequiredSkillIds: skill.missingSkillIds,
+          assignmentConflicts: worker.assignments.length,
+          assignedMinutesOnDay: workload.assignedMinutes,
+          maxDailyMinutes: worker.maxDailyMinutes,
+          desiredStartAt: input.desiredStartAt.toISOString(),
+          desiredEndAt: desiredEndAt.toISOString(),
+          businessTimeZone: env.businessTimeZone,
+          partsReady: Boolean(workOrder.repairPlan?.partsReady),
+        },
+      };
+    }),
+  );
+
+  scored.sort((a, b) => {
+    if (a.eligible !== b.eligible) return a.eligible ? -1 : 1;
+    return b.totalScore - a.totalScore;
+  });
+
+  const ranked = scored.map((candidate, index) => ({ ...candidate, rank: index + 1 }));
+
+  const run = await prisma.$transaction(async (transaction) => {
+    const created = await transaction.dispatchRecommendationRun.create({
+      data: {
+        workOrderId,
+        generatedById: actor.id,
+        algorithmVersion: "RULES_V1",
+        contextSnapshot: {
+          desiredStartAt: input.desiredStartAt.toISOString(),
+          desiredEndAt: desiredEndAt.toISOString(),
+          durationMinutes,
+          targetDormitoryId: dormitoryId,
+          partsReady: Boolean(workOrder.repairPlan?.partsReady),
+          weights: SCORE_WEIGHTS,
+        },
+      },
+    });
+
+    await transaction.dispatchCandidate.createMany({
+      data: ranked.map((candidate) => ({
+        recommendationRunId: created.id,
+        workerProfileId: candidate.workerProfileId,
+        rank: candidate.rank,
+        skillScore: candidate.skillScore,
+        availabilityScore: candidate.availabilityScore,
+        workloadScore: candidate.workloadScore,
+        locationScore: candidate.locationScore,
+        partsReadinessScore: candidate.partsReadinessScore,
+        totalScore: candidate.totalScore,
+        explanation: candidate.explanation,
+      })),
+    });
+
+    await transaction.auditEvent.create({
+      data: {
+        actorId: actor.id,
+        action: "DISPATCH_RECOMMENDATIONS_GENERATED",
+        entityType: "WorkOrder",
+        entityId: workOrderId,
+        metadata: {
+          recommendationRunId: created.id,
+          desiredStartAt: input.desiredStartAt.toISOString(),
+          candidateCount: ranked.length,
+        },
+      },
+    });
+
+    return created;
+  });
+
+  return {
+    runId: run.id,
+    workOrderId,
+    workOrderNo: workOrder.workOrderNo,
+    desiredStartAt: input.desiredStartAt,
+    desiredEndAt,
+    scheduledDurationMinutes: durationMinutes,
+    partsReady: Boolean(workOrder.repairPlan?.partsReady),
+    weights: SCORE_WEIGHTS,
+    candidates: ranked,
+  };
+}
+
+async function validateWorkerForSchedule(
+  workerProfileId: string,
+  workOrder: Awaited<ReturnType<typeof getDispatchableWorkOrder>>,
+  scheduledStartAt: Date,
+  scheduledEndAt: Date,
+) {
+  const worker = await prisma.maintenanceWorkerProfile.findUnique({
+    where: { id: workerProfileId },
+    include: {
+      user: true,
+      skills: true,
+      availability: {
+        where: {
+          startAt: { lt: scheduledEndAt },
+          endAt: { gt: scheduledStartAt },
+        },
+      },
+      assignments: {
+        where: {
+          status: AssignmentStatus.ACTIVE,
+          scheduledStartAt: { lt: scheduledEndAt },
+          scheduledEndAt: { gt: scheduledStartAt },
+        },
+      },
+    },
+  });
+
+  if (
+    !worker ||
+    !worker.active ||
+    worker.user.role !== UserRole.MAINTENANCE_WORKER ||
+    worker.user.status !== AccountStatus.ACTIVE
+  ) {
+    throw new HttpError(404, "WORKER_NOT_FOUND", "The maintenance worker is unavailable.");
+  }
+
+  const requiredSkillIds = workOrder.skillRequirements
+    .filter((entry) => entry.required)
+    .map((entry) => entry.skillId);
+  const validSkillIds = new Set(
+    worker.skills
+      .filter(
+        (entry) => entry.certified && (!entry.validUntil || entry.validUntil >= scheduledStartAt),
+      )
+      .map((entry) => entry.skillId),
+  );
+  const missingSkillIds = requiredSkillIds.filter((skillId) => !validSkillIds.has(skillId));
+
+  if (missingSkillIds.length > 0) {
+    throw new HttpError(
+      409,
+      "WORKER_SKILL_MISMATCH",
+      "The selected worker does not satisfy all required certified skills.",
+      { missingSkillIds },
+    );
+  }
+
+  const availabilityScore = calculateAvailabilityScore(
+    worker.availability,
+    worker.assignments.length,
+    scheduledStartAt,
+    scheduledEndAt,
+  );
+  if (availabilityScore === 0) {
+    throw new HttpError(
+      409,
+      "WORKER_NOT_AVAILABLE",
+      "The selected worker is unavailable or already assigned during the requested time window.",
+    );
+  }
+
+  return worker;
+}
+
+async function reserveRequiredParts(
+  transaction: Prisma.TransactionClient,
+  workOrderId: string,
+  dormitoryId: string | null,
+  requirements: Array<{
+    partId: string;
+    quantityRequired: number;
+    required: boolean;
+  }>,
+) {
+  const existing = await transaction.partReservation.findMany({
+    where: {
+      workOrderId,
+      status: ReservationStatus.RESERVED,
+    },
+  });
+  if (existing.length > 0) return existing;
+
+  const createdReservations = [];
+
+  for (const requirement of requirements.filter((entry) => entry.required)) {
+    let remaining = requirement.quantityRequired;
+    const stocks = await transaction.inventoryStock.findMany({
+      where: { partId: requirement.partId },
+      include: { inventoryLocation: true },
+    });
+
+    stocks.sort((a, b) => {
+      const aLocal = dormitoryId && a.inventoryLocation.dormitoryId === dormitoryId ? 1 : 0;
+      const bLocal = dormitoryId && b.inventoryLocation.dormitoryId === dormitoryId ? 1 : 0;
+      return bLocal - aLocal;
+    });
+
+    for (const stock of stocks) {
+      if (remaining <= 0) break;
+      const available = Math.max(0, stock.quantityOnHand - stock.quantityReserved);
+      if (available <= 0) continue;
+
+      const quantity = Math.min(remaining, available);
+      await transaction.inventoryStock.update({
+        where: { id: stock.id },
+        data: { quantityReserved: { increment: quantity } },
+      });
+      const reservation = await transaction.partReservation.create({
+        data: {
+          workOrderId,
+          stockId: stock.id,
+          quantity,
+          status: ReservationStatus.RESERVED,
+        },
+      });
+      createdReservations.push(reservation);
+      remaining -= quantity;
+    }
+
+    if (remaining > 0) {
+      throw new HttpError(
+        409,
+        "PARTS_NOT_READY_FOR_SCHEDULE",
+        "Required parts are no longer available in sufficient quantity.",
+        { partId: requirement.partId, missingQuantity: remaining },
+      );
+    }
+  }
+
+  return createdReservations;
+}
+
+export async function assignAndScheduleWorkOrder(
+  actor: RequestActor,
+  workOrderId: string,
+  input: AssignWorkOrderInput,
+) {
+  const workOrder = await getDispatchableWorkOrder(workOrderId);
+
+  if (workOrder.assignments.length > 0) {
+    throw new HttpError(
+      409,
+      "ACTIVE_ASSIGNMENT_EXISTS",
+      "This WorkOrder already has an active assignment. Reassignment will be handled in a later stage.",
+    );
+  }
+
+  if (!workOrder.repairPlan?.partsReady) {
+    throw new HttpError(
+      409,
+      "PARTS_NOT_READY_FOR_SCHEDULE",
+      "Required parts must be ready before this WorkOrder can be scheduled.",
+    );
+  }
+
+  const durationMinutes = workOrder.scheduledDurationMinutes ?? workOrder.estimatedDurationMinutes;
+  const scheduledEndAt = addMinutes(input.scheduledStartAt, durationMinutes);
+  const worker = await validateWorkerForSchedule(
+    input.workerProfileId,
+    workOrder,
+    input.scheduledStartAt,
+    scheduledEndAt,
+  );
+  const dormitoryId = targetDormitoryId(workOrder);
+
+  await prisma.$transaction(async (transaction) => {
+    const claimedWorkOrder = await transaction.workOrder.updateMany({
+      where: {
+        id: workOrderId,
+        version: workOrder.version,
+        status: {
+          in: [WorkOrderStatus.CREATED, WorkOrderStatus.ASSIGNED, WorkOrderStatus.SCHEDULED],
+        },
+      },
+      data: { version: { increment: 1 } },
+    });
+    if (claimedWorkOrder.count !== 1) {
+      throw new HttpError(
+        409,
+        "WORK_ORDER_DISPATCH_CONFLICT",
+        "The WorkOrder changed while it was being dispatched. Refresh and try again.",
+      );
+    }
+
+    const activeAssignment = await transaction.workAssignment.findFirst({
+      where: { workOrderId, status: AssignmentStatus.ACTIVE },
+      select: { id: true },
+    });
+    if (activeAssignment) {
+      throw new HttpError(
+        409,
+        "ACTIVE_ASSIGNMENT_EXISTS",
+        "This WorkOrder already has an active assignment. Reassignment will be handled in a later stage.",
+      );
+    }
+
+    const reservations = await reserveRequiredParts(
+      transaction,
+      workOrderId,
+      dormitoryId,
+      workOrder.partRequirements,
+    );
+
+    await transaction.workAssignment.create({
+      data: {
+        workOrderId,
+        workerProfileId: worker.id,
+        assignedById: actor.id,
+        status: AssignmentStatus.ACTIVE,
+        scheduledStartAt: input.scheduledStartAt,
+        scheduledEndAt,
+        notes: input.notes,
+      },
+    });
+
+    await transaction.repairPlan.update({
+      where: { workOrderId },
+      data: {
+        scheduledStartAt: input.scheduledStartAt,
+        scheduledEndAt,
+      },
+    });
+
+    await transaction.workOrder.update({
+      where: { id: workOrderId },
+      data: {
+        status: WorkOrderStatus.SCHEDULED,
+        estimatedResolutionAt: scheduledEndAt,
+      },
+    });
+
+    if (workOrder.status !== WorkOrderStatus.ASSIGNED) {
+      await transaction.workOrderStatusHistory.create({
+        data: {
+          workOrderId,
+          fromStatus: workOrder.status,
+          toStatus: WorkOrderStatus.ASSIGNED,
+          changedById: actor.id,
+          reason: `Assigned to ${worker.user.displayName}.`,
+        },
+      });
+    }
+
+    await transaction.workOrderStatusHistory.create({
+      data: {
+        workOrderId,
+        fromStatus: WorkOrderStatus.ASSIGNED,
+        toStatus: WorkOrderStatus.SCHEDULED,
+        changedById: actor.id,
+        reason: `Scheduled for ${input.scheduledStartAt.toISOString()}.`,
+      },
+    });
+
+    await transaction.notification.create({
+      data: {
+        recipientId: worker.userId,
+        type: NotificationType.ASSIGNMENT,
+        title: "新的维修任务",
+        body: `${workOrder.workOrderNo} 已安排给您，计划开始时间为 ${input.scheduledStartAt.toISOString()}。`,
+        route: `/worker/tasks/${workOrderId}`,
+      },
+    });
+
+    const linkedRequests = await transaction.requestWorkOrder.findMany({
+      where: { workOrderId, active: true },
+      include: { request: { select: { requesterId: true, id: true } } },
+    });
+
+    for (const link of linkedRequests) {
+      await transaction.notification.create({
+        data: {
+          recipientId: link.request.requesterId,
+          type: NotificationType.SCHEDULE,
+          title: "维修时间已安排",
+          body: `关联维修任务 ${workOrder.workOrderNo} 已安排维修时间。`,
+          route: `/student/requests/${link.request.id}`,
+        },
+      });
+    }
+
+    await transaction.auditEvent.create({
+      data: {
+        actorId: actor.id,
+        action: "WORK_ORDER_ASSIGNED_AND_SCHEDULED",
+        entityType: "WorkOrder",
+        entityId: workOrderId,
+        beforeData: { status: workOrder.status },
+        afterData: {
+          status: WorkOrderStatus.SCHEDULED,
+          workerProfileId: worker.id,
+          scheduledStartAt: input.scheduledStartAt.toISOString(),
+          scheduledEndAt: scheduledEndAt.toISOString(),
+          reservedPartRows: reservations.length,
+        },
+      },
+    });
+  });
+
+  const detail = await findWorkOrderDetail(workOrderId);
+  if (!detail) {
+    throw new HttpError(404, "WORK_ORDER_NOT_FOUND", "The WorkOrder no longer exists.");
+  }
+  return detail;
+}
+
+export async function getLatestDispatchRecommendation(workOrderId: string) {
+  const run = await prisma.dispatchRecommendationRun.findFirst({
+    where: { workOrderId },
+    orderBy: { generatedAt: "desc" },
+    include: {
+      candidates: {
+        orderBy: { rank: "asc" },
+        include: {
+          workerProfile: {
+            include: {
+              user: { select: { id: true, email: true, displayName: true } },
+              homeDormitory: { select: { id: true, code: true, name: true } },
+            },
+          },
+        },
+      },
+    },
+  });
+
+  return run;
+}
+
+export async function getWorkerTasks(actor: RequestActor, includeCompleted = false) {
+  const profile = await prisma.maintenanceWorkerProfile.findUnique({
+    where: { userId: actor.id },
+  });
+  if (!profile || !profile.active) {
+    throw new HttpError(404, "WORKER_PROFILE_NOT_FOUND", "The worker profile is unavailable.");
+  }
+
+  return prisma.workAssignment.findMany({
+    where: {
+      workerProfileId: profile.id,
+      ...(includeCompleted ? {} : { status: AssignmentStatus.ACTIVE }),
+    },
+    orderBy: [{ scheduledStartAt: "asc" }, { assignedAt: "asc" }],
+    include: {
+      workOrder: {
+        include: {
+          repairType: { include: { category: true } },
+          room: { include: { floor: { include: { dormitory: true } } } },
+          publicArea: { include: { dormitory: true, floor: true } },
+          repairPlan: true,
+          partRequirements: { include: { part: true } },
+        },
+      },
+    },
+  });
+}

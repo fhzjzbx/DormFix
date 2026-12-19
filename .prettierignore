@@ -1,0 +1,7 @@
+node_modules
+.runtime-temp
+dist
+apps/api/src/generated
+storage
+package-lock.json
+*.zip

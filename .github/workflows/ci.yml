@@ -1,0 +1,38 @@
+name: DormFix CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: dormfix
+          POSTGRES_PASSWORD: dormfix_dev_password
+          POSTGRES_DB: dormfix
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U dormfix"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql://dormfix:dormfix_dev_password@localhost:5432/dormfix?schema=public
+      BUSINESS_TIME_ZONE: Asia/Shanghai
+      WEB_ORIGIN: http://localhost:5173
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.12.0
+          cache: npm
+      - run: npm ci
+      - run: npm run db:generate
+      - run: npm run db:migrate:deploy
+      - run: npm run db:seed
+      - run: npm run verify

@@ -1,0 +1,40 @@
+# Dependencies
+node_modules/
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# Builds
+dist/
+apps/*/dist/
+coverage/
+
+# Prisma generated client
+apps/api/src/generated/
+
+# Local storage
+storage/uploads/*
+!storage/uploads/.gitkeep
+storage/tmp/*
+!storage/tmp/.gitkeep
+
+# Tooling
+.vscode/
+.idea/
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+
+# Prisma local metadata
+.prisma/
+
+# Local delivery archives
+*.zip
+
+# Runtime attachments
+storage/attachments/*
+!storage/attachments/.gitkeep
+*.tsbuildinfo

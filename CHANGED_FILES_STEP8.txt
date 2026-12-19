@@ -1,0 +1,29 @@
+DormFix Step 8 - Authentication and Authorization
+
+Changed:
+- package.json
+- .env.example
+- prisma/schema.prisma
+- prisma/seed/index.ts
+- apps/api/src/app.ts
+- apps/api/src/config/env.ts
+- apps/api/src/middleware/auth.middleware.ts
+- apps/api/src/types/auth.ts
+
+Added:
+- apps/api/src/modules/auth/password.ts
+- apps/api/src/modules/auth/token.ts
+- apps/api/src/modules/auth/auth.schema.ts
+- apps/api/src/modules/auth/auth.service.ts
+- apps/api/src/modules/auth/auth.controller.ts
+- apps/api/src/modules/auth/auth.routes.ts
+- scripts/test-step8.ps1
+- docs/testing/STEP8_AUTH_TEST.md
+
+Database change:
+- Adds AuthSession table. Run migration step8_auth_sessions.
+
+Important:
+- Run npm run db:seed after migration to replace development placeholder password hashes.
+- Development password for seeded demo login accounts: DormFix123!
+- Existing x-user-email authentication is intentionally disabled by Step 8.

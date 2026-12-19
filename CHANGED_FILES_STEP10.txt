@@ -1,0 +1,19 @@
+DormFix Step 10 - Navi AI Navigation Assistant
+
+NEW
+apps/api/src/modules/navi/navi.intents.ts
+apps/api/src/modules/navi/navi.classifier.ts
+apps/api/src/modules/navi/navi.schema.ts
+apps/api/src/modules/navi/navi.service.ts
+apps/api/src/modules/navi/navi.controller.ts
+apps/api/src/modules/navi/navi.routes.ts
+scripts/test-step10.ps1
+docs/testing/STEP10_NAVI_AI_NAVIGATION_TEST.md
+CHANGED_FILES_STEP10.txt
+
+MODIFIED
+apps/api/src/app.ts
+package.json
+
+DATABASE
+No Prisma schema change. No migration required.
