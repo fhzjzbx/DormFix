@@ -59,7 +59,9 @@ export function AdminOperationsPage() {
                   : i.title
               }
             >
-              <span className={`severity ${i.severity.toLowerCase()}`}>{displayChineseText(i.severity)}</span>
+              <span className={`severity ${i.severity.toLowerCase()}`}>
+                {displayChineseText(i.severity)}
+              </span>
               <div>
                 <strong>{displayChineseText(i.title)}</strong>
                 <p>{displayChineseText(i.message)}</p>
@@ -126,8 +128,10 @@ export function AdminIntegrationsPage() {
           <article className="integration-card" key={s}>
             <span>{s.slice(0, 1)}</span>
             <div>
-                <strong>{displayChineseText(s)}</strong>
-                <small>{displayChineseText("Mock Adapter")} · {displayChineseText("FULL Sync")}</small>
+              <strong>{displayChineseText(s)}</strong>
+              <small>
+                {displayChineseText("Mock Adapter")} · {displayChineseText("FULL Sync")}
+              </small>
             </div>
             <button disabled={busy === s} onClick={() => void sync(s)}>
               {busy === s ? "同步中…" : "立即同步"}
@@ -179,7 +183,8 @@ export function AdminAuditPage() {
             <div key={String(e.id ?? i)}>
               <strong>{displayChineseText(String(e.action ?? "EVENT"))}</strong>
               <span>
-                {displayChineseText(String(e.entityType ?? ""))} · {String(e.entityId ?? "").slice(0, 12)}
+                {displayChineseText(String(e.entityType ?? ""))} ·{" "}
+                {String(e.entityId ?? "").slice(0, 12)}
               </span>
               <small>{formatDate(typeof e.createdAt === "string" ? e.createdAt : null)}</small>
             </div>

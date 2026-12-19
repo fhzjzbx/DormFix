@@ -76,10 +76,16 @@ export function displayChineseText(value?: string | null) {
     .replace(/^MAINTENANCE_REQUEST$/i, "报修申请")
     .replace(/^NAVI_INTERACTION$/i, "Navi 交互")
     .replace(/FINAL E2E shared lighting repair \[([^\]]+)\]/gi, "最终验收：共享灯具维修 [$1]")
-    .replace(/FINAL E2E shared light issue ([ABC]) \[([^\]]+)\]/gi, "最终验收：共享灯具问题 $1 [$2]")
+    .replace(
+      /FINAL E2E shared light issue ([ABC]) \[([^\]]+)\]/gi,
+      "最终验收：共享灯具问题 $1 [$2]",
+    )
     .replace(/FINAL E2E future estimate \[([^\]]+)\]/gi, "最终验收：未来时长估计 [$1]")
     .replace(/Final DormFix end-to-end acceptance test\.?/gi, "最终 DormFix 端到端验收测试。")
-    .replace(/Repair execution timing and part consumption test\.?/gi, "维修执行时间与配件消耗测试。")
+    .replace(
+      /Repair execution timing and part consumption test\.?/gi,
+      "维修执行时间与配件消耗测试。",
+    )
     .replace(/Step 12 shared public-area issue ([ABC])/gi, "第 12 步：公共区域共享问题 $1")
     .replace(/Step 12 shared public-area repair/gi, "第 12 步：公共区域共享维修")
     .replace(/Step 6 test: learned estimate snapshot/gi, "第 6 步：动态估计快照测试")
@@ -87,17 +93,26 @@ export function displayChineseText(value?: string | null) {
     .replace(/Step 9 late-schedule operations test/gi, "第 9 步：延迟排期运维测试")
     .replace(/Step 5 test: lighting repair execution/gi, "第 5 步：灯具维修执行测试")
     .replace(/Step 4 test: lighting repair dispatch/gi, "第 4 步：灯具维修派工测试")
-    .replace(/Final E2E: issue still present; rework required\.?/gi, "最终验收：问题仍然存在，需要返工。")
+    .replace(
+      /Final E2E: issue still present; rework required\.?/gi,
+      "最终验收：问题仍然存在，需要返工。",
+    )
     .replace(/issue still present; rework required\.?/gi, "问题仍然存在，需要返工。")
     .replace(/WorkOrder created and repair plan generated\.?/gi, "工单已创建并生成维修计划。")
     .replace(/Verify learned repair-time snapshot\.?/gi, "验证动态维修时长快照。")
     .replace(/^Assigned to (.+)\.$/i, "已派工给$1。")
     .replace(/^Scheduled for (.+)\.$/i, "计划安排时间：$1。")
     .replace(/Assigned worker started repair work\.?/gi, "维修人员已开始维修。")
-    .replace(/Assigned worker reported repair work completed; administrator verification is required\.?/gi, "维修人员已报告维修完成，等待管理员验收。")
+    .replace(
+      /Assigned worker reported repair work completed; administrator verification is required\.?/gi,
+      "维修人员已报告维修完成，等待管理员验收。",
+    )
     .replace(/^Paused\.?$/i, "已暂停。")
     .replace(/^WORK_COMPLETED$/i, "维修完成")
-    .replace(/Initial repair completed for administrator verification\.?/gi, "首次维修完成，等待管理员验收。")
+    .replace(
+      /Initial repair completed for administrator verification\.?/gi,
+      "首次维修完成，等待管理员验收。",
+    )
     .replace(/Rework completed and retested\.?/gi, "返工完成并重新测试。")
     .replace(/late-schedule operations test/gi, "延迟排期运维测试")
     .replace(/lighting repair execution/gi, "灯具维修执行")

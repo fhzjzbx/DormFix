@@ -73,20 +73,20 @@ The generated test data may remain in the local development database because eve
 
 The following result was executed from the Windows project at `D:\DormFix` after the history-detail permission fix and the front-end display updates.
 
-| Item | Result |
-| --- | --- |
-| Command | `npm run test:final` |
-| Outcome | `FINAL E2E PASSED` |
-| Run ID | `1AE65961` |
-| Request A | `MR-20261219-06D51FA6` |
-| Request B | `MR-20261219-BC339784` |
-| Closed WorkOrder | `WO-20261219-491BC481` |
-| Assigned worker | 王师傅，`worker.wang@dormfix.local` |
-| Historical estimate | 38 minutes |
-| Actual active repair | 60 minutes |
-| Learned estimate | 41 minutes |
-| Future WorkOrder snapshot | 41 minutes |
-| Audit events | 11 |
-| Integration mappings | 18 |
+| Item                      | Result                              |
+| ------------------------- | ----------------------------------- |
+| Command                   | `npm run test:final`                |
+| Outcome                   | `FINAL E2E PASSED`                  |
+| Run ID                    | `1AE65961`                          |
+| Request A                 | `MR-20261219-06D51FA6`              |
+| Request B                 | `MR-20261219-BC339784`              |
+| Closed WorkOrder          | `WO-20261219-491BC481`              |
+| Assigned worker           | 王师傅，`worker.wang@dormfix.local` |
+| Historical estimate       | 38 minutes                          |
+| Actual active repair      | 60 minutes                          |
+| Learned estimate          | 41 minutes                          |
+| Future WorkOrder snapshot | 41 minutes                          |
+| Audit events              | 11                                  |
+| Integration mappings      | 18                                  |
 
 The run covered four-role login, synchronization, evidence, duplicate-report hints, shared WorkOrder creation, dispatch, repair, failed verification, rework, closure, duration learning, notifications, Navi, analytics, audit and authorization. It is the current automated acceptance baseline. Browser screenshots are optional supporting material and are not required by the Assignment 3 PDF.

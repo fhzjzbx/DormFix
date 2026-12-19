@@ -176,13 +176,13 @@ npm run dev
 
 本地种子账号统一使用开发密码 `DormFix123!`。
 
-| 角色 | 邮箱 |
-|---|---|
-| 学生 | `student1@dormfix.local` |
-| 宿舍管理员 | `admin1@dormfix.local` |
+| 角色       | 邮箱                         |
+| ---------- | ---------------------------- |
+| 学生       | `student1@dormfix.local`     |
+| 宿舍管理员 | `admin1@dormfix.local`       |
 | 系统管理员 | `system.admin@dormfix.local` |
-| 维修人员 | `worker.wang@dormfix.local` |
-| 维修人员 | `worker.li@dormfix.local` |
+| 维修人员   | `worker.wang@dormfix.local`  |
+| 维修人员   | `worker.li@dormfix.local`    |
 
 这些账号只用于本地开发和演示，不要用于生产环境。
 

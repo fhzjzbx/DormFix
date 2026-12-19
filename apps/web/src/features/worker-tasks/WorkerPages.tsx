@@ -133,7 +133,8 @@ export function WorkerTasksPage({ mode = "all" }: { mode?: "all" | "schedule" | 
                   <span className="wo-number">{w.workOrderNo}</span>
                   <h3>{displayChineseText(w.title)}</h3>
                   <p>
-                    {displayChineseText(w.repairType?.category?.name)} · {displayChineseText(w.repairType?.name)}
+                    {displayChineseText(w.repairType?.category?.name)} ·{" "}
+                    {displayChineseText(w.repairType?.name)}
                   </p>
                 </div>
                 <div className="work-meta">
@@ -223,7 +224,9 @@ export function WorkerTaskDetailPage() {
             <Info
               label="实际累计"
               value={
-                order.actualRepairDurationMinutes ? `${order.actualRepairDurationMinutes} 分钟` : "—"
+                order.actualRepairDurationMinutes
+                  ? `${order.actualRepairDurationMinutes} 分钟`
+                  : "—"
               }
             />
             <Info label="预约开始" value={formatDate(order.repairPlan?.scheduledStartAt)} />
@@ -323,7 +326,8 @@ export function WorkerTaskDetailPage() {
                 <strong>{displayChineseText(r.result)}</strong>
                 <span>{displayChineseText(r.workDescription)}</span>
                 <small>
-                  {formatDate(r.startedAt)} → {formatDate(r.endedAt)} · {r.actualRepairMinutes ?? 0} 分钟
+                  {formatDate(r.startedAt)} → {formatDate(r.endedAt)} · {r.actualRepairMinutes ?? 0}{" "}
+                  分钟
                 </small>
               </div>
             ))}
