@@ -3,7 +3,15 @@ import { Link } from "react-router-dom";
 import { apiFetch, reportUiError } from "../../app/api";
 import { useAuth } from "../../app/auth";
 import type { AnalyticsSummary, OperationalIssue } from "../../app/types";
-import { EmptyState, ErrorBox, Info, Metric, PageTitle, formatDate } from "../shared/page-ui";
+import {
+  EmptyState,
+  ErrorBox,
+  Info,
+  Metric,
+  PageTitle,
+  displayChineseText,
+  formatDate,
+} from "../shared/page-ui";
 
 export function AdminOperationsPage() {
   const { user } = useAuth();
@@ -51,12 +59,12 @@ export function AdminOperationsPage() {
                   : i.title
               }
             >
-              <span className={`severity ${i.severity.toLowerCase()}`}>{i.severity}</span>
+              <span className={`severity ${i.severity.toLowerCase()}`}>{displayChineseText(i.severity)}</span>
               <div>
-                <strong>{i.title}</strong>
-                <p>{i.message}</p>
+                <strong>{displayChineseText(i.title)}</strong>
+                <p>{displayChineseText(i.message)}</p>
                 <small>
-                  {i.workOrderNo} · {i.type}
+                  {i.workOrderNo} · {displayChineseText(i.type)}
                 </small>
               </div>
               <b>{user?.role === "SYSTEM_ADMIN" ? "—" : "›"}</b>
@@ -118,8 +126,8 @@ export function AdminIntegrationsPage() {
           <article className="integration-card" key={s}>
             <span>{s.slice(0, 1)}</span>
             <div>
-              <strong>{s}</strong>
-              <small>Mock Adapter · FULL Sync</small>
+                <strong>{displayChineseText(s)}</strong>
+                <small>{displayChineseText("Mock Adapter")} · {displayChineseText("FULL Sync")}</small>
             </div>
             <button disabled={busy === s} onClick={() => void sync(s)}>
               {busy === s ? "同步中…" : "立即同步"}
@@ -131,15 +139,15 @@ export function AdminIntegrationsPage() {
         <h2>本地投影概况</h2>
         <div className="detail-info four">
           {Object.entries(overview.counts).map(([k, v]) => (
-            <Info key={k} label={k} value={String(v)} />
+            <Info key={k} label={displayChineseText(k)} value={String(v)} />
           ))}
         </div>
         <h2>最近同步任务</h2>
         <div className="simple-rows">
           {jobs.slice(0, 8).map((j, i) => (
             <div key={String(j.id ?? i)}>
-              <strong>{String(j.externalSystem ?? "SYNC")}</strong>
-              <span>{String(j.status ?? "")}</span>
+              <strong>{displayChineseText(String(j.externalSystem ?? "SYNC"))}</strong>
+              <span>{displayChineseText(String(j.status ?? ""))}</span>
               <small>{formatDate(typeof j.startedAt === "string" ? j.startedAt : null)}</small>
             </div>
           ))}
@@ -169,9 +177,9 @@ export function AdminAuditPage() {
         <div className="simple-rows audit">
           {events.map((e, i) => (
             <div key={String(e.id ?? i)}>
-              <strong>{String(e.action ?? "EVENT")}</strong>
+              <strong>{displayChineseText(String(e.action ?? "EVENT"))}</strong>
               <span>
-                {String(e.entityType ?? "")} · {String(e.entityId ?? "").slice(0, 12)}
+                {displayChineseText(String(e.entityType ?? ""))} · {String(e.entityId ?? "").slice(0, 12)}
               </span>
               <small>{formatDate(typeof e.createdAt === "string" ? e.createdAt : null)}</small>
             </div>

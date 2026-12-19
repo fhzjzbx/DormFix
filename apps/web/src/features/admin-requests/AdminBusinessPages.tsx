@@ -148,7 +148,7 @@ export function AdminDashboardPage() {
                 <Link key={i.key} to={i.route}>
                   <span className={`severity ${i.severity.toLowerCase()}`}>{i.severity}</span>
                   <div>
-                    <strong>{i.title}</strong>
+                    <strong>{displayChineseText(i.title)}</strong>
                     <small>{i.workOrderNo}</small>
                   </div>
                 </Link>

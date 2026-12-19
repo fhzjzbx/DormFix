@@ -11,6 +11,7 @@ import {
   PageTitle,
   RequestRow,
   StatusBadge,
+  displayChineseText,
   fileToBase64,
   formatDate,
   locationText,
@@ -542,8 +543,8 @@ export function StudentRequestDetailPage() {
     <>
       <PageTitle
         eyebrow={item.requestNo}
-        title={item.title}
-        description={`${locationText(item)} · ${item.category?.name ?? "维修"}`}
+        title={displayChineseText(item.title)}
+        description={`${locationText(item)} · ${displayChineseText(item.category?.name) || "维修"}`}
         actions={<StatusBadge status={wo?.status ?? item.status} />}
       />
       <div className="detail-grid">
@@ -606,7 +607,7 @@ export function StudentRequestDetailPage() {
                   <div>
                     <strong>{statusLabel[h.toStatus] ?? h.toStatus}</strong>
                     <small>{formatDate(h.createdAt)}</small>
-                    {h.reason && <p>{h.reason}</p>}
+                    {h.reason && <p>{displayChineseText(h.reason)}</p>}
                   </div>
                 </div>
               ))

@@ -29,7 +29,59 @@ export const statusLabel: Record<string, string> = {
 export function displayChineseText(value?: string | null) {
   if (!value) return "";
   return value
+    .replace(/^External Systems$/i, "外部系统")
+    .replace(/^Operations Center$/i, "运营中心")
+    .replace(/^Audit Trail$/i, "审计日志")
+    .replace(/^Operational Control$/i, "运营控制")
+    .replace(/^Service Analytics$/i, "服务统计")
+    .replace(/^Maintenance Tasks$/i, "维修任务")
+    .replace(/^Maintenance Workspace$/i, "维修工作台")
+    .replace(/^Request Review$/i, "报修审核")
+    .replace(/^On-site Verification$/i, "现场验收")
+    .replace(/^Work Orders$/i, "工单管理")
+    .replace(/^New Request$/i, "新建报修")
+    .replace(/^My Requests$/i, "我的报修")
+    .replace(/^Help Center$/i, "帮助中心")
+    .replace(/^Notification Center$/i, "通知中心")
+    .replace(/^Mock Adapter$/i, "模拟适配器")
+    .replace(/^FULL Sync$/i, "全量同步")
+    .replace(/^SUCCEEDED$/i, "已成功")
+    .replace(/^HOUSING$/i, "住宿系统")
+    .replace(/^STAFF$/i, "人员系统")
+    .replace(/^CALENDAR$/i, "排班系统")
+    .replace(/^INVENTORY$/i, "库存系统")
+    .replace(/^dormitories$/i, "宿舍楼")
+    .replace(/^rooms$/i, "房间")
+    .replace(/^activeOccupancies$/i, "有效入住")
+    .replace(/^workers$/i, "维修人员")
+    .replace(/^syncedAvailability$/i, "已同步可用时段")
+    .replace(/^parts$/i, "配件")
+    .replace(/^stockRows$/i, "库存记录")
+    .replace(/^externalMappings$/i, "外部映射")
+    .replace(/^AUTH_LOGIN$/i, "用户登录")
+    .replace(/^AUTH_REFRESH$/i, "令牌刷新")
+    .replace(/^NAVI_INTENT_RESOLVED$/i, "Navi 意图已解析")
+    .replace(/^WORK_ORDER_CREATED$/i, "工单已创建")
+    .replace(/^REQUEST_ACCEPTED$/i, "报修已受理")
+    .replace(/^MAINTENANCE_REQUEST_CREATED$/i, "报修申请已创建")
+    .replace(/^VERIFICATION_PASSED$/i, "验收通过")
+    .replace(/^VERIFICATION_FAILED$/i, "验收未通过")
+    .replace(/^REPAIR_COMPLETED$/i, "维修已完成")
+    .replace(/^REPAIR_RESUMED$/i, "维修已恢复")
+    .replace(/^REPAIR_PAUSED$/i, "维修已暂停")
+    .replace(/^REPAIR_STARTED$/i, "维修已开始")
+    .replace(/^AUTH_SESSION$/i, "认证会话")
+    .replace(/^WORK_ORDER$/i, "维修工单")
+    .replace(/^MAINTENANCE_REQUEST$/i, "报修申请")
+    .replace(/^NAVI_INTERACTION$/i, "Navi 交互")
     .replace(/FINAL E2E shared lighting repair \[([^\]]+)\]/gi, "最终验收：共享灯具维修 [$1]")
+    .replace(/FINAL E2E shared light issue ([ABC]) \[([^\]]+)\]/gi, "最终验收：共享灯具问题 $1 [$2]")
+    .replace(/FINAL E2E future estimate \[([^\]]+)\]/gi, "最终验收：未来时长估计 [$1]")
+    .replace(/Final DormFix end-to-end acceptance test\.?/gi, "最终 DormFix 端到端验收测试。")
+    .replace(/Step 12 shared public-area issue ([ABC])/gi, "第 12 步：公共区域共享问题 $1")
+    .replace(/Step 12 shared public-area repair/gi, "第 12 步：公共区域共享维修")
+    .replace(/Step 6 test: learned estimate snapshot/gi, "第 6 步：动态估计快照测试")
+    .replace(/Step 6 test: verified lighting repair/gi, "第 6 步：已验证灯具维修测试")
     .replace(/Step 9 late-schedule operations test/gi, "第 9 步：延迟排期运维测试")
     .replace(/Step 5 test: lighting repair execution/gi, "第 5 步：灯具维修执行测试")
     .replace(/Step 4 test: lighting repair dispatch/gi, "第 4 步：灯具维修派工测试")
@@ -100,7 +152,7 @@ export function StatusBadge({ status }: { status: string }) {
           : "orange";
   return (
     <span className={`status-badge ${tone}`}>
-      {statusLabel[status] ?? priorityLabel[status] ?? status}
+      {statusLabel[status] ?? priorityLabel[status] ?? displayChineseText(status)}
     </span>
   );
 }
@@ -119,9 +171,9 @@ export function PageTitle({
   return (
     <div className="page-title">
       <div>
-        {eyebrow && <span className="eyebrow">{eyebrow}</span>}
-        <h1>{title}</h1>
-        {description && <p>{description}</p>}
+        {eyebrow && <span className="eyebrow">{displayChineseText(eyebrow)}</span>}
+        <h1>{displayChineseText(title)}</h1>
+        {description && <p>{displayChineseText(description)}</p>}
       </div>
       {actions && <div className="page-actions">{actions}</div>}
     </div>
