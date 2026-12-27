@@ -14,7 +14,7 @@ export function roundUpToThirtyMinutes(minutes: number) {
 
 export async function determinePartsReady(
   transaction: Prisma.TransactionClient,
-  parts: RequestedPartRequirement[],
+  parts: Pick<RequestedPartRequirement, "partId" | "quantityRequired" | "required">[],
 ) {
   if (parts.length === 0) return true;
 
@@ -225,6 +225,16 @@ export async function replaceWorkOrderParts(
   }
 
   return prisma.$transaction(async (tx) => {
+    const claim = await tx.workOrder.updateMany({
+      where: {
+        id: workOrderId,
+        version: existing.version,
+        status: "CREATED",
+        assignments: { none: {} },
+      },
+      data: { version: { increment: 1 } },
+    });
+    if (!claim.count) throw new HttpError(409, "ORDER_CHANGED", "工单已变化，无法覆盖配件计划。");
     await tx.workOrderPartRequirement.deleteMany({ where: { workOrderId } });
     if (parts.length)
       await tx.workOrderPartRequirement.createMany({

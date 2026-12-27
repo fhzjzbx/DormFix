@@ -1,3 +1,4 @@
+import { locationOptions } from "../master-data/location-options";
 import { randomBytes } from "node:crypto";
 import {
   MaintenanceRequestStatus,
@@ -46,16 +47,18 @@ export async function createMaintenanceRequest(
     );
   }
 
+  let options = locationOptions();
   if (input.publicAreaId) {
     const area = await prisma.publicArea.findUnique({
       where: { id: input.publicAreaId },
-      select: { id: true, dormitoryId: true, active: true },
+      select: { id: true, code: true, name: true, dormitoryId: true, active: true },
     });
 
     if (!area || !area.active) {
       throw new HttpError(404, "PUBLIC_AREA_NOT_FOUND", "The selected public area is unavailable.");
     }
 
+    options = locationOptions(area);
     if (area.dormitoryId !== occupancy.room.floor.dormitoryId) {
       throw new HttpError(
         403,
@@ -70,6 +73,8 @@ export async function createMaintenanceRequest(
     throw new HttpError(404, "CATEGORY_NOT_FOUND", "The selected repair category is unavailable.");
   }
 
+  if (!options.trades.includes(category.code))
+    throw new HttpError(400, "LOCATION_CATEGORY_MISMATCH", "该位置不适用此维修类别，请重新选择。");
   if (input.repairTypeId) {
     const repairType = await prisma.repairType.findUnique({ where: { id: input.repairTypeId } });
     if (!repairType || !repairType.active || repairType.categoryId !== input.categoryId) {
@@ -79,6 +84,8 @@ export async function createMaintenanceRequest(
         "The selected repair type does not belong to the selected category.",
       );
     }
+    if (!options.codes.includes(repairType.code))
+      throw new HttpError(400, "LOCATION_TYPE_MISMATCH", "该位置不适用此具体问题，请重新选择。");
   }
 
   const request = await retryUniqueNumber("requestNo", () =>
@@ -130,6 +137,37 @@ export async function createMaintenanceRequest(
   return findRequestById(request.id);
 }
 
+export async function cancelRequest(actor: RequestActor, requestId: string) {
+  await prisma.$transaction(async (tx) => {
+    const changed = await tx.maintenanceRequest.updateMany({
+      where: { id: requestId, requesterId: actor.id, status: MaintenanceRequestStatus.SUBMITTED },
+      data: { status: MaintenanceRequestStatus.CANCELLED, cancelledAt: new Date() },
+    });
+    if (!changed.count)
+      throw new HttpError(
+        409,
+        "REQUEST_NOT_CANCELLABLE",
+        "只能撤销本人尚未审核的报修，请刷新查看最新状态。",
+      );
+    await tx.requestStatusHistory.create({
+      data: {
+        requestId,
+        fromStatus: "SUBMITTED",
+        toStatus: "CANCELLED",
+        changedById: actor.id,
+        reason: "学生已撤销报修。",
+      },
+    });
+    await tx.auditEvent.create({
+      data: {
+        actorId: actor.id,
+        action: "REQUEST_CANCELLED",
+        entityType: "MaintenanceRequest",
+        entityId: requestId,
+      },
+    });
+  });
+}
 export async function getMyMaintenanceRequests(actor: RequestActor) {
   const occupancy = await findActiveOccupancy(actor.id);
   if (!occupancy) {
@@ -200,6 +238,7 @@ export async function getStudentDuplicateCandidates(
     where: {
       publicAreaId,
       repairTypeId,
+      createdAt: { gte: new Date(Date.now() - 30 * 86400000) },
       status: {
         notIn: [MaintenanceRequestStatus.REJECTED, MaintenanceRequestStatus.CANCELLED],
       },
@@ -226,10 +265,16 @@ export async function getStudentDuplicateCandidates(
         ),
     )
     .map((candidate) => ({
-      id: candidate.id,
-      requestNo: candidate.requestNo,
-      title: candidate.title,
-      status: candidate.status,
+      title:
+        candidate.title
+          .replace(/\s*[[【][a-f\d]{8,}[\]】]/gi, "")
+          .replace(/\b(?:WO|MR)-[\w-]+/gi, "")
+          .trim() || "同类故障",
+      status: candidate.workOrderLinks.length
+        ? "处理中"
+        : candidate.status === "ACCEPTED"
+          ? "已受理"
+          : "待处理",
       createdAt: candidate.createdAt,
     }));
 }

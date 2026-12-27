@@ -1,3 +1,4 @@
+import { InventoryPage } from "../features/Inventory";
 import type { ReactNode } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { AuthProvider, homeForRole, useAuth } from "./auth";
@@ -152,6 +153,22 @@ function AppRoutes() {
         element={
           <Protected roles={["SYSTEM_ADMIN"]}>
             <AdminIntegrationsPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/admin/inventory"
+        element={
+          <Protected roles={["HOUSING_ADMIN"]}>
+            <InventoryPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/system/inventory"
+        element={
+          <Protected roles={["SYSTEM_ADMIN"]}>
+            <InventoryPage />
           </Protected>
         }
       />

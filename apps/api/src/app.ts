@@ -8,6 +8,7 @@ import { integrationRouter } from "./modules/integration/integration.routes";
 import { masterDataRouter } from "./modules/master-data/master-data.routes";
 import { notificationRouter } from "./modules/notification/notification.routes";
 import { auditRouter } from "./modules/audit/audit.routes";
+import { inventoryRouter } from "./modules/inventory";
 import { operationsRouter } from "./modules/operations/operations.routes";
 import { naviRouter } from "./modules/navi/navi.routes";
 import { attachmentRouter } from "./modules/attachment/attachment.routes";
@@ -40,6 +41,7 @@ app.get("/", (_request, response) => {
   });
 });
 
+app.use("/api/inventory", inventoryRouter);
 app.use("/api/health", healthRouter);
 app.use("/api/auth", authRouter);
 app.use("/api/navi", naviRouter);

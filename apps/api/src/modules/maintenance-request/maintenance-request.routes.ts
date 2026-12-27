@@ -3,6 +3,7 @@ import { UserRole } from "../../generated/prisma/client";
 import { authMiddleware } from "../../middleware/auth.middleware";
 import { requireRole } from "../../middleware/role.middleware";
 import {
+  cancelRequestController,
   adminMaintenanceRequestsController,
   createMaintenanceRequestController,
   duplicateCandidatesController,
@@ -16,6 +17,7 @@ studentMaintenanceRequestRouter.use(authMiddleware, requireRole(UserRole.STUDENT
 studentMaintenanceRequestRouter.post("/", createMaintenanceRequestController);
 studentMaintenanceRequestRouter.get("/mine", myMaintenanceRequestsController);
 studentMaintenanceRequestRouter.get("/duplicate-candidates", duplicateCandidatesController);
+studentMaintenanceRequestRouter.patch("/:id/cancel", cancelRequestController);
 studentMaintenanceRequestRouter.get("/:id", maintenanceRequestDetailController);
 
 export const adminMaintenanceRequestRouter = Router();

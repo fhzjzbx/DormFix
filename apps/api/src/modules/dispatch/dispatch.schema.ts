@@ -1,3 +1,4 @@
+import { Priority } from "../../generated/prisma/client";
 import { HttpError } from "../../utils/http-error";
 
 export interface GenerateDispatchRecommendationInput {
@@ -5,8 +6,10 @@ export interface GenerateDispatchRecommendationInput {
 }
 
 export interface AssignWorkOrderInput {
+  priority?: Priority;
   workerProfileId: string;
   scheduledStartAt: Date;
+  replaceAssignmentId?: string;
   notes?: string;
 }
 
@@ -44,6 +47,8 @@ function parseDate(value: unknown, key: string) {
   if (Number.isNaN(parsed.getTime())) {
     throw new HttpError(400, "INVALID_DATE", `${key} is not a valid date.`);
   }
+  if (parsed.getTime() <= Date.now())
+    throw new HttpError(400, "PAST_SLOT", "请选择未来的维修时段。");
   return parsed;
 }
 
@@ -58,9 +63,14 @@ export function parseGenerateDispatchRecommendation(
 
 export function parseAssignWorkOrder(bodyValue: unknown): AssignWorkOrderInput {
   const body = readObject(bodyValue);
+  const priority = body.priority;
+  if (priority !== undefined && !Object.values(Priority).includes(priority as Priority))
+    throw new HttpError(400, "INVALID_PRIORITY", "请选择有效的派工紧急程度。");
   return {
+    priority: priority as Priority | undefined,
     workerProfileId: requiredString(body, "workerProfileId"),
     scheduledStartAt: parseDate(body.scheduledStartAt, "scheduledStartAt"),
+    replaceAssignmentId: optionalString(body, "replaceAssignmentId"),
     notes: optionalString(body, "notes"),
   };
 }

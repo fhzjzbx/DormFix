@@ -38,3 +38,14 @@ Thumbs.db
 storage/attachments/*
 !storage/attachments/.gitkeep
 *.tsbuildinfo
+
+# Local course materials, reports and presentation assets
+/docs/
+/*.docx
+/*.pptx
+/*.pdf
+/RELEASE_1.4.0.md
+
+# Legacy upgrade utilities retained locally
+/scripts/apply-v1.4-cleanup.ps1
+/scripts/verify-update-applied.ps1

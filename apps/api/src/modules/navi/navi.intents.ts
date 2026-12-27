@@ -147,6 +147,15 @@ export const NAVI_INTENTS: NaviIntentDefinition[] = [
     keywords: ["overdue", "late", "exception", "alert", "超时", "异常", "告警", "等待配件"],
   },
   {
+    code: "MANAGE_INVENTORY",
+    label: "库存管理",
+    description: "管理配件入库、补货、追加审批和消耗统计。",
+    allowedRoles: operationalAdminRoles,
+    routeByRole: { HOUSING_ADMIN: "/admin/inventory", SYSTEM_ADMIN: "/system/inventory" },
+    examples: ["库存管理", "审批追加配件", "查看库存", "配件补货", "消耗统计"],
+    keywords: ["配件库存", "库存管理", "入库", "出库", "补货", "配件审批", "消耗统计"],
+  },
+  {
     code: "MANAGE_INTEGRATIONS",
     label: "外部系统同步",
     description: "管理员查看 Housing、Staff、Calendar 和 Inventory 同步状态。",

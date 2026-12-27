@@ -1,6 +1,6 @@
 $ErrorActionPreference = "Stop"
-$Api = "http://localhost:3000/api"
-$Web = "http://localhost:5173"
+$Api = if ($env:DORMFIX_TEST_API) { $env:DORMFIX_TEST_API } else { "http://localhost:3000/api" }
+$Web = if ($env:DORMFIX_TEST_WEB) { $env:DORMFIX_TEST_WEB } else { "http://localhost:5173" }
 $Password = "DormFix123!"
 $RunId = ([Guid]::NewGuid().ToString("N").Substring(0,8)).ToUpperInvariant()
 
@@ -115,12 +115,13 @@ Write-Host "[5/20] Duplicate candidate hint and second independent request" -For
 $qArea = [Uri]::EscapeDataString([string]$area.id)
 $qType = [Uri]::EscapeDataString([string]$repairType.id)
 $duplicates = Invoke-Json GET "$Api/requests/duplicate-candidates?publicAreaId=$qArea&repairTypeId=$qType" $student
-$candidateIds = @($duplicates.candidates | ForEach-Object { [string]$_.id })
-Assert-True ($candidateIds -contains $r1Id) "Duplicate hint did not contain the current first request."
+$match = @($duplicates.candidates | Where-Object { $_.createdAt -eq $r1.request.createdAt -and $_.title -and $_.status })
+Assert-True ($match.Count -gt 0) "Duplicate hint missing for current submission."
+Assert-True (-not ($match[0].PSObject.Properties.Name -contains 'id') -and -not ($match[0].PSObject.Properties.Name -contains 'requestNo')) "Unexpected identifier in duplicate hint."
+
 $r2 = New-PublicRequest "B"
 $r2Id = [string]$r2.request.id
 Assert-True ($r2Id -ne $r1Id) "Independent requests must have different ids."
-
 Write-Host "[6/20] Administrator accepts both independent requests" -ForegroundColor Cyan
 foreach ($requestId in @($r1Id,$r2Id)) {
   $reviewed = Invoke-Json PATCH "$Api/admin/requests/$requestId/review" $admin @{
@@ -155,15 +156,18 @@ Assert-True ($created.workOrder.requestLinks.Count -eq 2) "WorkOrder did not pre
 Assert-True ($created.workOrder.repairPlan.partsReady -eq $true) "Planned part should be ready before dispatch."
 
 Write-Host "[8/20] Generate dispatch recommendation and administrator confirms" -ForegroundColor Cyan
-$desiredStart = [DateTime]::UtcNow.Date.AddDays(3).AddHours(9)
+$desiredStart = [DateTime]::UtcNow.Date.AddDays(3).AddHours(1)
 $recommendation = Invoke-Json POST "$Api/admin/work-orders/$workOrderId/dispatch/recommendations" $admin @{ desiredStartAt=$desiredStart.ToString("o") }
 $selected = $recommendation.candidates | Where-Object { $_.eligible -eq $true } | Select-Object -First 1
 Assert-True ($null -ne $selected) "No eligible dispatch candidate."
 $assigned = Invoke-Json POST "$Api/admin/work-orders/$workOrderId/dispatch/assignments" $admin @{
+  priority="HIGH"
   workerProfileId=$selected.workerProfileId
   scheduledStartAt=$desiredStart.ToString("o")
   notes="Final E2E administrator-confirmed assignment."
 }
+Assert-True ($assigned.workOrder.priority -eq "HIGH") "Dispatch priority not saved."
+Assert-True ([Math]::Abs((([datetime]$assigned.workOrder.targetCompletionAt)-([datetime]$assigned.workOrder.createdAt)).TotalHours-24) -lt 0.001) "Priority deadline incorrect."
 Assert-True ($assigned.workOrder.status -eq "SCHEDULED") "WorkOrder must be SCHEDULED after assignment."
 Expect-Status {
   Invoke-Json POST "$Api/admin/work-orders/$workOrderId/dispatch/assignments" $admin @{

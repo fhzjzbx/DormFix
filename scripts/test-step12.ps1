@@ -72,16 +72,9 @@ Write-Host "[5/13] Duplicate candidate hint finds the existing public request" -
 $qArea = [Uri]::EscapeDataString([string]$area.id)
 $qType = [Uri]::EscapeDataString([string]$type.id)
 $duplicates = Invoke-Json GET "$Api/requests/duplicate-candidates?publicAreaId=$qArea&repairTypeId=$qType" $student
-$candidateIds = @($duplicates.candidates | ForEach-Object { [string]$_.id })
-$candidateNos = @($duplicates.candidates | ForEach-Object { [string]$_.requestNo })
-$containsCurrentRequest = ($candidateIds -contains $r1Id) -or ($candidateNos -contains $r1No)
-if (-not $containsCurrentRequest) {
-  Write-Host "Expected current request:" -ForegroundColor Yellow
-  Write-Host "  id=$r1Id requestNo=$r1No runId=$RunId" -ForegroundColor Yellow
-  Write-Host "Duplicate candidates returned by API:" -ForegroundColor Yellow
-  $duplicates.candidates | Select-Object id,requestNo,title,status,createdAt | Format-Table -AutoSize
-}
-Assert-True $containsCurrentRequest "Duplicate hint must contain the request created in this test run."
+$match = @($duplicates.candidates | Where-Object { $_.createdAt -eq $r1.request.createdAt -and $_.title -and $_.status })
+Assert-True ($match.Count -gt 0) "Duplicate hint missing for current submission."
+Assert-True (-not ($match[0].PSObject.Properties.Name -contains 'id') -and -not ($match[0].PSObject.Properties.Name -contains 'requestNo')) "Unexpected identifier in duplicate hint."
 
 Write-Host "[6/13] Create second independent request for the same fault" -ForegroundColor Cyan
 $r2 = New-PublicRequest "Step 12 shared public-area issue B [$RunId]"

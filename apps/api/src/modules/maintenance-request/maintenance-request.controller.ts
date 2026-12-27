@@ -5,6 +5,7 @@ import {
   createMaintenanceRequest,
   getAdminMaintenanceRequests,
   getMyMaintenanceRequests,
+  cancelRequest,
   getMyMaintenanceRequestDetail,
   getStudentDuplicateCandidates,
   reviewMaintenanceRequest,
@@ -28,6 +29,10 @@ export async function myMaintenanceRequestsController(request: Request, response
   response.json({ requests });
 }
 
+export async function cancelRequestController(request: Request, response: Response) {
+  await cancelRequest(getActor(request), requireRouteParam(request.params.id, "id"));
+  response.status(204).end();
+}
 export async function maintenanceRequestDetailController(request: Request, response: Response) {
   const actor = getActor(request);
   const requestId = requireRouteParam(request.params.id, "id");

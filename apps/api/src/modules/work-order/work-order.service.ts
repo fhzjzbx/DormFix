@@ -19,7 +19,7 @@ function createWorkOrderNumber() {
   return `WO-${date}-${suffix}`;
 }
 
-function targetHours(priority: Priority) {
+export function targetHours(priority: Priority) {
   switch (priority) {
     case Priority.EMERGENCY:
       return 2;
@@ -131,6 +131,14 @@ export async function createWorkOrderFromRequests(
 
   const workOrder = await retryUniqueNumber("workOrderNo", () =>
     prisma.$transaction(async (transaction) => {
+      for (const id of [...input.requestIds].sort()) {
+        const claimed = await transaction.maintenanceRequest.updateMany({
+          where: { id, status: "ACCEPTED" },
+          data: { status: "LINKED" },
+        });
+        if (!claimed.count)
+          throw new HttpError(409, "REQUEST_ALREADY_LINKED", "申请状态已改变，请刷新后再试。");
+      }
       const created = await transaction.workOrder.create({
         data: {
           workOrderNo: createWorkOrderNumber(),
@@ -174,11 +182,6 @@ export async function createWorkOrderFromRequests(
                 ? "Administrator confirmed multiple reports refer to the same repair task."
                 : "Administrator created a repair task for the accepted request.",
           },
-        });
-
-        await transaction.maintenanceRequest.update({
-          where: { id: request.id },
-          data: { status: MaintenanceRequestStatus.LINKED },
         });
 
         await transaction.requestStatusHistory.create({
@@ -247,4 +250,81 @@ export async function getAdminWorkOrderDetail(workOrderId: string) {
 
 export function getAdminWorkOrders() {
   return listWorkOrders();
+}
+
+export async function attachAcceptedRequest(
+  actor: RequestActor,
+  workOrderId: string,
+  requestId: string,
+) {
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "WorkOrder" WHERE id=${workOrderId} FOR UPDATE`;
+    const order = await tx.workOrder.findUnique({
+      where: { id: workOrderId },
+      include: { assignments: { where: { status: "ACTIVE" }, include: { workerProfile: true } } },
+    });
+    const request = await tx.maintenanceRequest.findUnique({ where: { id: requestId } });
+    if (!order || !request) throw new HttpError(404, "LINK_MISSING", "申请或工单不存在。");
+    if (
+      !["CREATED", "ASSIGNED", "SCHEDULED", "IN_PROGRESS", "WAITING_FOR_PARTS"].includes(
+        order.status,
+      ) ||
+      !request.repairTypeId ||
+      order.repairTypeId !== request.repairTypeId ||
+      order.roomId !== request.roomId ||
+      order.publicAreaId !== request.publicAreaId
+    )
+      throw new HttpError(
+        409,
+        "LINK_INCOMPATIBLE",
+        "请核对位置和维修类型，仅可关联尚未完工的同类工单。",
+      );
+    const result = await tx.maintenanceRequest.updateMany({
+      where: { id: requestId, status: "ACCEPTED", workOrderLinks: { none: { active: true } } },
+      data: { status: "LINKED" },
+    });
+    if (!result.count)
+      throw new HttpError(409, "LINK_CONFLICT", "该申请状态已变化，请刷新审核列表。");
+    const reason = "管理员核实为同一故障，关联已有工单";
+    await tx.requestWorkOrder.create({
+      data: { requestId, workOrderId, linkedById: actor.id, reason },
+    });
+    await tx.requestStatusHistory.create({
+      data: {
+        requestId,
+        fromStatus: "ACCEPTED",
+        toStatus: "LINKED",
+        changedById: actor.id,
+        reason,
+      },
+    });
+    await tx.auditEvent.create({
+      data: {
+        entityType: "WorkOrder",
+        entityId: workOrderId,
+        actorId: actor.id,
+        action: "REQUEST_LINKED_TO_WORK_ORDER",
+        afterData: { requestId },
+      },
+    });
+    await tx.notification.create({
+      data: {
+        recipientId: request.requesterId,
+        type: "REQUEST_UPDATE",
+        title: "报修已关联现有工单",
+        body: "同一故障由原工单统一处理，可查看最新进度。",
+        route: "/student/requests/" + requestId,
+      },
+    });
+    for (const assignment of order.assignments)
+      await tx.notification.create({
+        data: {
+          recipientId: assignment.workerProfile.userId,
+          type: "ASSIGNMENT",
+          title: "工单新增报修线索",
+          body: order.workOrderNo + " 有新的同类报修，请核对故障说明。",
+          route: "/worker/tasks/" + workOrderId,
+        },
+      });
+  });
 }

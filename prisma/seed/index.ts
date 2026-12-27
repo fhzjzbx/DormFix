@@ -1,9 +1,10 @@
+import { seedParts } from "./parts";
+import { addRepairOptions } from "./repair-options";
 import "dotenv/config";
-import { randomBytes, scrypt } from "node:crypto";
+import { seedSpecialists, hashDevPassword, DEV_PASSWORD } from "./specialists";
 import { PrismaPg } from "@prisma/adapter-pg";
 import {
   AccountStatus,
-  AvailabilityStatus,
   ExternalEntityType,
   ExternalSystem,
   MaintenanceRequestStatus,
@@ -21,27 +22,6 @@ if (!connectionString) {
 
 const adapter = new PrismaPg({ connectionString });
 const prisma = new PrismaClient({ adapter });
-
-const DEV_PASSWORD = "DormFix123!";
-const PASSWORD_VERSION = "scrypt-v1";
-
-function deriveKey(password: string, salt: Buffer): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    scrypt(password, salt, 64, (error, derivedKey) => {
-      if (error) {
-        reject(error);
-        return;
-      }
-      resolve(derivedKey);
-    });
-  });
-}
-
-async function hashDevPassword(): Promise<string> {
-  const salt = randomBytes(16);
-  const hash = await deriveKey(DEV_PASSWORD, salt);
-  return `${PASSWORD_VERSION}$${salt.toString("base64url")}$${hash.toString("base64url")}`;
-}
 
 async function ensureOccupancy(studentId: string, roomId: string) {
   const startDate = new Date("2026-09-01T00:00:00.000Z");
@@ -431,6 +411,8 @@ async function main() {
     },
   });
 
+  await addRepairOptions(prisma);
+  await seedSpecialists(prisma);
   const workerSkillRows = [
     { workerProfileId: workerLi.id, skillId: plumbingSkill.id, proficiency: 3 },
     { workerProfileId: workerLi.id, skillId: electricalSkill.id, proficiency: 2 },
@@ -457,103 +439,10 @@ async function main() {
     });
   }
 
-  // Create demo availability for the next 14 UTC days. This simulates
-  // calendar/shift data synchronized from an external staff calendar.
-  // A later integration adapter can replace these mock rows.
-  const availabilityBase = new Date();
-  availabilityBase.setUTCHours(0, 0, 0, 0);
-
-  for (let dayOffset = 0; dayOffset < 14; dayOffset += 1) {
-    const availabilityStart = new Date(availabilityBase);
-    availabilityStart.setUTCDate(availabilityStart.getUTCDate() + dayOffset);
-    const availabilityEnd = new Date(availabilityStart);
-    availabilityEnd.setUTCDate(availabilityEnd.getUTCDate() + 1);
-
-    for (const workerProfileId of [workerLi.id, workerWang.id]) {
-      await prisma.workerAvailability.upsert({
-        where: {
-          worker_availability_slot: {
-            workerProfileId,
-            startAt: availabilityStart,
-            endAt: availabilityEnd,
-          },
-        },
-        update: {
-          status: AvailabilityStatus.AVAILABLE,
-          source: "MOCK_CALENDAR",
-        },
-        create: {
-          workerProfileId,
-          startAt: availabilityStart,
-          endAt: availabilityEnd,
-          status: AvailabilityStatus.AVAILABLE,
-          source: "MOCK_CALENDAR",
-        },
-      });
-    }
-  }
-
-  // ----------------------------------------------------------
-  // Parts and stock
-  // ----------------------------------------------------------
-  const valveCartridge = await prisma.part.upsert({
+  await seedParts(prisma);
+  const valveCartridge = await prisma.part.findUniqueOrThrow({
     where: { code: "PART-VALVE-CARTRIDGE" },
-    update: {},
-    create: {
-      code: "PART-VALVE-CARTRIDGE",
-      name: "水龙头阀芯",
-      unit: "piece",
-      category: "PLUMBING",
-    },
   });
-
-  const ledBulb = await prisma.part.upsert({
-    where: { code: "PART-LED-9W" },
-    update: {},
-    create: {
-      code: "PART-LED-9W",
-      name: "LED灯泡 9W",
-      unit: "piece",
-      category: "ELECTRICAL",
-    },
-  });
-
-  const mainStore = await prisma.inventoryLocation.upsert({
-    where: { code: "STORE-DORM-A" },
-    update: {},
-    create: {
-      code: "STORE-DORM-A",
-      name: "1栋维修材料库",
-      dormitoryId: dormA.id,
-    },
-  });
-
-  const stocks = [
-    { partId: valveCartridge.id, quantityOnHand: 10, reorderLevel: 3 },
-    { partId: ledBulb.id, quantityOnHand: 20, reorderLevel: 5 },
-  ];
-
-  for (const stock of stocks) {
-    await prisma.inventoryStock.upsert({
-      where: {
-        stock_part_location: {
-          inventoryLocationId: mainStore.id,
-          partId: stock.partId,
-        },
-      },
-      update: {
-        quantityOnHand: stock.quantityOnHand,
-        reorderLevel: stock.reorderLevel,
-      },
-      create: {
-        inventoryLocationId: mainStore.id,
-        partId: stock.partId,
-        quantityOnHand: stock.quantityOnHand,
-        quantityReserved: 0,
-        reorderLevel: stock.reorderLevel,
-      },
-    });
-  }
 
   // ----------------------------------------------------------
   // One current request + work order so Step 3 has data to use.

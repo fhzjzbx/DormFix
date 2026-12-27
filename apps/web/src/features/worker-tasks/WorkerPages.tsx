@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { ExtraParts } from "../Inventory";
+import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { apiFetch, reportUiError } from "../../app/api";
 import { useAuth } from "../../app/auth";
@@ -13,6 +14,7 @@ import {
   displayChineseText,
   formatDate,
   statusLabel,
+  locationText,
 } from "../shared/page-ui";
 
 export function WorkerDashboardPage() {
@@ -85,9 +87,13 @@ export function WorkerDashboardPage() {
                 <div>
                   <span className="wo-number">{w.workOrderNo}</span>
                   <h3>{displayChineseText(w.title)}</h3>
+                  <p>{locationText(w)}</p>
                   <p>{displayChineseText(w.repairType?.name)}</p>
                 </div>
                 <div className="work-meta">
+                  <span>
+                    紧急程度 <StatusBadge status={w.priority} />
+                  </span>{" "}
                   <StatusBadge status={w.status} />
                   <small>{formatDate(t.scheduledStartAt ?? w.repairPlan?.scheduledStartAt)}</small>
                 </div>
@@ -109,6 +115,8 @@ export function WorkerTasksPage({ mode = "all" }: { mode?: "all" | "schedule" | 
       .then((r) => setTasks(r.tasks))
       .catch(reportUiError);
   }, [mode]);
+  const startOf = (t: WorkerTaskAssignment) =>
+    t.scheduledStartAt ?? t.workOrder.repairPlan?.scheduledStartAt;
   const filtered = tasks.filter((t) =>
     mode === "history"
       ? ["COMPLETED", "CLOSED"].includes(t.workOrder.status)
@@ -116,6 +124,28 @@ export function WorkerTasksPage({ mode = "all" }: { mode?: "all" | "schedule" | 
         ? ["ASSIGNED", "SCHEDULED", "IN_PROGRESS", "WAITING_FOR_PARTS"].includes(t.workOrder.status)
         : true,
   );
+  const groups = new Map<string, WorkerTaskAssignment[]>();
+  if (mode === "schedule")
+    filtered.sort(
+      (a, b) => Date.parse(startOf(a) ?? "9999-12-31") - Date.parse(startOf(b) ?? "9999-12-31"),
+    );
+  for (const t of filtered) {
+    const start = startOf(t);
+    const key =
+      mode !== "schedule"
+        ? ""
+        : start
+          ? new Date(start).toLocaleDateString("zh-CN", {
+              year: "numeric",
+              month: "long",
+              day: "numeric",
+              weekday: "long",
+            })
+          : "时间待定";
+    const rows = groups.get(key) ?? [];
+    rows.push(t);
+    groups.set(key, rows);
+  }
   return (
     <>
       <PageTitle
@@ -124,28 +154,46 @@ export function WorkerTasksPage({ mode = "all" }: { mode?: "all" | "schedule" | 
         description="仅显示当前账号获授权的维修任务。"
       />
       <section className="panel">
-        <div className="card-list">
-          {filtered.map((t) => {
-            const w = t.workOrder;
-            return (
-              <Link className="work-card" key={t.id} to={`/worker/tasks/${w.id}`}>
-                <div>
-                  <span className="wo-number">{w.workOrderNo}</span>
-                  <h3>{displayChineseText(w.title)}</h3>
-                  <p>
-                    {displayChineseText(w.repairType?.category?.name)} ·{" "}
-                    {displayChineseText(w.repairType?.name)}
-                  </p>
-                </div>
-                <div className="work-meta">
-                  <StatusBadge status={w.status} />
-                  <small>{formatDate(t.scheduledStartAt ?? w.repairPlan?.scheduledStartAt)}</small>
-                  <small>预计 {w.estimatedDurationMinutes} min</small>
-                </div>
-              </Link>
-            );
-          })}
-        </div>
+        {Array.from(groups, ([day, rows]) => (
+          <section key={day}>
+            {day && (
+              <h2>
+                {day} · {rows.length} 项
+              </h2>
+            )}
+            <div className="card-list">
+              {rows.map((t) => {
+                const w = t.workOrder;
+                return (
+                  <Link className="work-card" key={t.id} to={`/worker/tasks/${w.id}`}>
+                    <div>
+                      <span className="wo-number">{w.workOrderNo}</span>
+                      <h3>{displayChineseText(w.title)}</h3>
+                      <p>{locationText(w)}</p>
+                      <p>
+                        {displayChineseText(w.repairType?.category?.name)} ·{" "}
+                        {displayChineseText(w.repairType?.name)}
+                      </p>
+                    </div>
+                    <div className="work-meta">
+                      <span>
+                        紧急程度 <StatusBadge status={w.priority} />
+                      </span>{" "}
+                      <StatusBadge status={w.status} />
+                      <small>
+                        {formatDate(startOf(t))}
+                        {mode === "schedule" && t.scheduledEndAt
+                          ? " 至 " + formatDate(t.scheduledEndAt)
+                          : ""}
+                      </small>
+                      <small>预计 {w.estimatedDurationMinutes} 分钟</small>
+                    </div>
+                  </Link>
+                );
+              })}
+            </div>
+          </section>
+        ))}
         {!filtered.length && (
           <EmptyState title="暂无任务" body="当前筛选条件下没有分配给你的维修任务。" />
         )}
@@ -154,30 +202,58 @@ export function WorkerTasksPage({ mode = "all" }: { mode?: "all" | "schedule" | 
   );
 }
 
+function reservedParts(order: WorkOrderSummary) {
+  const items = new Map<string, { id: string; name: string; unit: string; quantity: number }>();
+  for (const row of order.partReservations ?? []) {
+    if (row.status !== "RESERVED") continue;
+    const { id, name, unit } = row.stock.part;
+    items.set(id, {
+      id,
+      name,
+      unit: !unit || unit === "piece" ? "件" : unit,
+      quantity: (items.get(id)?.quantity ?? 0) + row.quantity,
+    });
+  }
+  return Array.from(items.values());
+}
 export function WorkerTaskDetailPage() {
   const { id } = useParams();
   const [order, setOrder] = useState<WorkOrderSummary | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
-  const [desc, setDesc] = useState("已按维修规范完成现场处理。");
+  const [desc, setDesc] = useState("");
   const [consumptions, setConsumptions] = useState<Record<string, number>>({});
-  const load = () =>
-    id
+  const latest = useRef(0);
+  const load = (preserve = true) => {
+    const sequence = ++latest.current;
+    return id
       ? apiFetch<{ workOrder: WorkOrderSummary }>(`/worker/tasks/${id}/execution`)
           .then((r) => {
+            if (sequence !== latest.current) return;
             setOrder(r.workOrder);
-            setConsumptions(
+            setConsumptions((old) =>
               Object.fromEntries(
-                (r.workOrder.partReservations ?? [])
-                  .filter((x) => x.status === "RESERVED")
-                  .map((x) => [x.stock.part.id, x.quantity]),
+                reservedParts(r.workOrder).map((x) => [
+                  x.id,
+                  Math.min(x.quantity, preserve ? (old[x.id] ?? 0) : 0),
+                ]),
               ),
             );
+            setError(null);
           })
-          .catch(setError)
+          .catch((e) => {
+            if (sequence === latest.current) setError(e);
+          })
       : Promise.resolve();
+  };
   useEffect(() => {
-    void load();
+    setDesc("");
+    setOrder(null);
+    setError(null);
+    void load(false);
+    return () => {
+      latest.current++;
+    };
   }, [id]);
   async function action(name: "start" | "pause" | "resume" | "waiting-parts" | "complete") {
     if (!id) return;
@@ -185,16 +261,40 @@ export function WorkerTaskDetailPage() {
     setError(null);
     try {
       let body: Record<string, unknown> = {};
-      if (name === "pause" || name === "waiting-parts")
-        body = { reason: window.prompt("请输入原因：") || "现场任务暂停。", workDescription: desc };
+      if (name === "pause" || name === "waiting-parts") {
+        const reason = window.prompt("请输入原因：");
+        if (reason === null) return;
+        if (!reason.trim()) throw new Error("请填写原因。");
+        body = { reason: reason.trim(), workDescription: desc.trim() || reason.trim() };
+      }
+      if (name === "complete") {
+        if (!desc.trim()) throw new Error("请先填写实际维修说明。");
+        const summary = order
+          ? reservedParts(order)
+              .map(
+                (p) =>
+                  p.name +
+                  " 使用 " +
+                  (consumptions[p.id] ?? 0) +
+                  p.unit +
+                  "，释放 " +
+                  (p.quantity - (consumptions[p.id] ?? 0)) +
+                  p.unit,
+              )
+              .join("\n")
+          : "";
+        if (summary && !window.confirm("确认实际用量？\n" + summary)) return;
+      }
       if (name === "complete")
         body = {
           workDescription: desc,
+          version: order?.version,
           consumptions: Object.entries(consumptions)
             .filter(([, quantity]) => quantity > 0)
             .map(([partId, quantity]) => ({ partId, quantity })),
         };
-      else if (name === "start" || name === "resume") body = { workDescription: desc };
+      else if (name === "start" || name === "resume")
+        body = { workDescription: desc.trim() || undefined };
       await apiFetch(`/worker/tasks/${id}/execution/${name}`, {
         method: "POST",
         body: JSON.stringify(body),
@@ -208,13 +308,19 @@ export function WorkerTaskDetailPage() {
   }
   if (error && !order) return <ErrorBox error={error} />;
   if (!order) return <div className="loading-card">正在加载维修任务…</div>;
+  const running = order.repairRecords?.some((r) => !r.endedAt);
+  const paused = order.status === "IN_PROGRESS" && !running;
   return (
     <>
       <PageTitle
         eyebrow={order.workOrderNo}
         title={displayChineseText(order.title)}
         description={displayChineseText(order.repairType?.name) || "维修任务"}
-        actions={<StatusBadge status={order.status} />}
+        actions={
+          <div>
+            紧急程度 <StatusBadge status={order.priority} /> <StatusBadge status={order.status} />
+          </div>
+        }
       />
       <ErrorBox error={error} />
       <div className="detail-grid">
@@ -232,41 +338,67 @@ export function WorkerTaskDetailPage() {
             <Info label="预约开始" value={formatDate(order.repairPlan?.scheduledStartAt)} />
             <Info label="预约结束" value={formatDate(order.repairPlan?.scheduledEndAt)} />
           </div>
+          <h2>维修地点与故障描述</h2>
+          <strong>{locationText(order)}</strong>
+          <p className="description-box">{displayChineseText(order.description)}</p>
+          {order.requestLinks &&
+            order.requestLinks.length > 1 &&
+            order.requestLinks.map(({ request: r }) => (
+              <p key={r.id}>
+                {r.requestNo} · {displayChineseText(r.description)}
+              </p>
+            ))}
           <h2>维修执行</h2>
           <label>
             维修说明
-            <textarea rows={5} value={desc} onChange={(e) => setDesc(e.target.value)} />
+            <textarea
+              disabled={["COMPLETED", "CLOSED"].includes(order.status)}
+              placeholder="请记录现场检查情况、处理方法与结果"
+              rows={5}
+              value={desc}
+              onChange={(e) => setDesc(e.target.value)}
+            />
           </label>
           {order.partReservations?.some((item) => item.status === "RESERVED") && (
             <div className="consumption-box">
               <strong>本次实际使用配件</strong>
-              <p>默认填入已预留数量；如现场未使用，可改为 0，系统会释放未消耗预留。</p>
-              {order.partReservations
-                .filter((item) => item.status === "RESERVED")
-                .map((item) => (
-                  <label key={item.id}>
-                    <span>
-                      {item.stock.part.name}
-                      <small>已预留 {item.quantity}</small>
-                    </span>
-                    <input
-                      type="number"
-                      min="0"
-                      max={item.quantity}
-                      value={consumptions[item.stock.part.id] ?? 0}
-                      onChange={(e) =>
-                        setConsumptions({
-                          ...consumptions,
-                          [item.stock.part.id]: Math.max(
-                            0,
-                            Math.min(item.quantity, Number(e.target.value) || 0),
-                          ),
-                        })
-                      }
-                    />
-                  </label>
-                ))}
+              <p>
+                按实际用量填写。确认报告维修完成后，系统自动扣减在库数量、登记出库并释放未用预留，无需手动出库。数量不足时，请在下方申请追加。
+              </p>
+              {reservedParts(order).map((item) => (
+                <label key={item.id}>
+                  <span>
+                    {item.name}
+                    <small>
+                      已预留 {item.quantity} {item.unit}
+                    </small>
+                  </span>
+                  <input
+                    type="number"
+                    min="0"
+                    max={item.quantity}
+                    value={consumptions[item.id] ?? 0}
+                    onChange={(e) =>
+                      setConsumptions({
+                        ...consumptions,
+                        [item.id]: Math.max(
+                          0,
+                          Math.min(item.quantity, Math.floor(Number(e.target.value)) || 0),
+                        ),
+                      })
+                    }
+                  />
+                </label>
+              ))}
             </div>
+          )}
+          {["ASSIGNED", "SCHEDULED", "IN_PROGRESS", "WAITING_FOR_PARTS"].includes(order.status) && (
+            <ExtraParts
+              reserved={reservedParts(order)}
+              key={order.id}
+              id={order.id}
+              refresh={() => void load()}
+            />
           )}
           <div className="execution-actions">
             {["ASSIGNED", "SCHEDULED"].includes(order.status) && (
@@ -278,7 +410,7 @@ export function WorkerTaskDetailPage() {
                 开始维修
               </button>
             )}
-            {order.status === "IN_PROGRESS" && (
+            {order.status === "IN_PROGRESS" && running && (
               <>
                 <button
                   className="secondary-button"
@@ -303,7 +435,7 @@ export function WorkerTaskDetailPage() {
                 </button>
               </>
             )}
-            {order.status === "WAITING_FOR_PARTS" && (
+            {(paused || order.status === "WAITING_FOR_PARTS") && (
               <button
                 className="primary-button"
                 disabled={busy}

@@ -74,9 +74,15 @@ export function parseCreateMaintenanceRequest(bodyValue: unknown): CreateMainten
     throw new HttpError(400, "INVALID_PRIORITY", "reportedUrgency is not a valid priority.");
   }
 
-  const preferredStartAt = readOptionalDate(body, "preferredStartAt");
-  const preferredEndAt = readOptionalDate(body, "preferredEndAt");
+  const preferredStartAt = publicAreaId ? undefined : readOptionalDate(body, "preferredStartAt");
+  const preferredEndAt = publicAreaId ? undefined : readOptionalDate(body, "preferredEndAt");
 
+  if ([preferredStartAt, preferredEndAt].some((t) => t && t.getTime() % 300000 !== 0))
+    throw new HttpError(400, "TIME_STEP", "预约时间须按 5 分钟选择。");
+  if (Boolean(preferredStartAt) !== Boolean(preferredEndAt))
+    throw new HttpError(400, "INCOMPLETE_TIME", "请同时填写预约开始和结束时间。");
+  if (preferredStartAt && preferredStartAt.getTime() <= Date.now())
+    throw new HttpError(400, "PAST_PREFERENCE", "请选择未来的偏好时间。");
   if (preferredStartAt && preferredEndAt && preferredEndAt <= preferredStartAt) {
     throw new HttpError(
       400,

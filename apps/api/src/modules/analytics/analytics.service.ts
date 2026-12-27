@@ -13,7 +13,6 @@ export async function getAnalyticsSummary() {
     prisma.repairTimeProfile.findMany({
       include: { repairType: { include: { category: true } } },
       orderBy: { sampleCount: "desc" },
-      take: 12,
     }),
   ]);
   const statusCounts: Record<string, number> = {};
@@ -24,7 +23,10 @@ export async function getAnalyticsSummary() {
     categoryCounts[category] = (categoryCounts[category] ?? 0) + 1;
   }
   const completed = workOrders.filter(
-    (order) => order.actualRepairDurationMinutes != null && order.actualRepairDurationMinutes > 0,
+    (order) =>
+      order.status === "CLOSED" &&
+      order.actualRepairDurationMinutes != null &&
+      order.actualRepairDurationMinutes > 0,
   );
   const closed = workOrders.filter((order) => order.status === "CLOSED");
   const avgActual = completed.length
@@ -52,6 +54,7 @@ export async function getAnalyticsSummary() {
       active: workOrders.filter((order) => !["CLOSED", "CANCELLED"].includes(order.status)).length,
     },
     quality: {
+      sampleCount: completed.length,
       averageActualRepairMinutes: rounded(avgActual),
       meanAbsoluteEstimateErrorMinutes: rounded(mae),
       onTimeClosureRate: closed.length ? rounded((onTime / closed.length) * 100) : 0,

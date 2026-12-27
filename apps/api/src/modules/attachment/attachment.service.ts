@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile, unlink } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
 import { AssignmentStatus, UserRole } from "../../generated/prisma/client";
 import { env } from "../../config/env";
@@ -127,30 +127,38 @@ export async function uploadRequestAttachment(
   );
   const absolutePath = join(env.attachmentStorageDir, storageKey);
   await mkdir(dirname(absolutePath), { recursive: true });
-  await writeFile(absolutePath, buffer);
-  const attachment = await prisma.$transaction(async (tx) => {
-    const created = await tx.attachment.create({
-      data: {
-        uploadedById: actor.id,
-        maintenanceRequestId: request.id,
-        kind: input.kind,
-        originalName: input.originalName,
-        storageKey,
-        mimeType: input.mimeType,
-        sizeBytes: buffer.length,
-      },
+  await writeFile(absolutePath, buffer, { flag: "wx" });
+  const attachment = await prisma
+    .$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "MaintenanceRequest" WHERE id=${requestId} FOR UPDATE`;
+      if ((await tx.attachment.count({ where: { maintenanceRequestId: requestId } })) >= 5)
+        throw new HttpError(409, "ATTACHMENT_LIMIT", "最多上传五张图片。");
+      const created = await tx.attachment.create({
+        data: {
+          uploadedById: actor.id,
+          maintenanceRequestId: request.id,
+          kind: input.kind,
+          originalName: input.originalName,
+          storageKey,
+          mimeType: input.mimeType,
+          sizeBytes: buffer.length,
+        },
+      });
+      await tx.auditEvent.create({
+        data: {
+          actorId: actor.id,
+          action: "REQUEST_ATTACHMENT_UPLOADED",
+          entityType: "Attachment",
+          entityId: created.id,
+          metadata: { requestId, mimeType: input.mimeType, sizeBytes: buffer.length },
+        },
+      });
+      return created;
+    })
+    .catch(async (error) => {
+      await unlink(absolutePath).catch(() => undefined);
+      throw error;
     });
-    await tx.auditEvent.create({
-      data: {
-        actorId: actor.id,
-        action: "REQUEST_ATTACHMENT_UPLOADED",
-        entityType: "Attachment",
-        entityId: created.id,
-        metadata: { requestId, mimeType: input.mimeType, sizeBytes: buffer.length },
-      },
-    });
-    return created;
-  });
   return publicAttachment(attachment);
 }
 

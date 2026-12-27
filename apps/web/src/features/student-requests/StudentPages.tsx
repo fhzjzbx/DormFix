@@ -1,6 +1,8 @@
+import { draft, VisitTime } from "./RequestTools";
+import { useRef } from "react";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { apiFetch, reportUiError } from "../../app/api";
+import { apiFetch, errorMessage, reportUiError } from "../../app/api";
 import { useAuth } from "../../app/auth";
 import type { DuplicateCandidate, FormContext, MaintenanceRequest } from "../../app/types";
 import {
@@ -56,7 +58,7 @@ export function StudentDashboardPage() {
     <>
       <div className="welcome-banner">
         <div>
-          <span className="eyebrow">Student Service</span>
+          <span className="eyebrow">学生服务</span>
           <h1>你好，{user?.displayName}！</h1>
           <p>DormFix 为你提供便捷的宿舍报修服务。发现问题，随时报修，并透明查看维修进度。</p>
           <div className="banner-location">
@@ -123,7 +125,9 @@ export function StudentRequestsPage() {
     void load();
   }, []);
   const filtered = items.filter((i) =>
-    `${i.requestNo} ${i.title} ${i.description}`.toLowerCase().includes(query.toLowerCase()),
+    `${i.requestNo} ${displayChineseText(i.title)} ${displayChineseText(i.description)}`
+      .toLowerCase()
+      .includes(query.toLowerCase()),
   );
   return (
     <>
@@ -167,8 +171,11 @@ export function StudentNewRequestPage() {
   const [context, setContext] = useState<FormContext | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [saving, setSaving] = useState(false);
+  const [createdId, setCreatedId] = useState("");
+  const [fileWarning, setFileWarning] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [duplicates, setDuplicates] = useState<DuplicateCandidate[]>([]);
+  const [otherProblem, setOtherProblem] = useState("");
   const [form, setForm] = useState({
     locationType: "room",
     publicAreaId: "",
@@ -182,17 +189,116 @@ export function StudentNewRequestPage() {
     preferredEnd: "",
   });
 
+  const { user } = useAuth();
+  const initial = useRef(form);
+  const [loaded, setLoaded] = useState(false);
+  const [notice, setNotice] = useState("");
+  const key = user?.id + "-" + context?.occupancy.id;
+  type Saved = { form: typeof form; files: File[]; otherProblem: string };
   useEffect(() => {
-    apiFetch<FormContext>("/reference/student-form").then(setContext).catch(setError);
-  }, []);
-  const category = context?.categories.find((c) => c.id === form.categoryId);
+    let active = true;
+    apiFetch<FormContext>("/reference/student-form")
+      .then(async (c) => {
+        if (!active) return;
+        setContext(c);
+        try {
+          const saved = await draft<Saved>(user?.id + "-" + c.occupancy.id);
+          if (active && saved) {
+            setForm(saved.form);
+            setFiles(saved.files);
+            setOtherProblem(saved.otherProblem);
+            setNotice("已恢复上次草稿，修改会自动保存。");
+          }
+        } catch {
+          if (active) setNotice("浏览器无法读取草稿，请在离开前提交。");
+        } finally {
+          if (active) setLoaded(true);
+        }
+      })
+      .catch(setError);
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
+  useEffect(() => {
+    if (!loaded || createdId) return;
+    let active = true;
+    const empty =
+      !files.length && !otherProblem && JSON.stringify(form) === JSON.stringify(initial.current);
+    draft(key, empty ? null : { form, files, otherProblem })
+      .then(() => {
+        if (active)
+          setNotice((n) =>
+            empty
+              ? "本机自动保存草稿（含图片）"
+              : n.startsWith("已恢复")
+                ? n
+                : "草稿已自动保存到本机",
+          );
+      })
+      .catch(() => {
+        if (active) setNotice("草稿保存失败，请检查浏览器存储空间。");
+      });
+    return () => {
+      active = false;
+    };
+  }, [key, form, files, otherProblem, createdId, loaded]);
+  function discard() {
+    if (!window.confirm("清空本机草稿和已选图片？")) return;
+    setForm(initial.current);
+    setOtherProblem("");
+    setFiles([]);
+    setFileWarning("");
+    setError(null);
+    setNotice("");
+  }
+  const area = context?.publicAreas.find((a) => a.id === form.publicAreaId);
+  const options = form.locationType === "room" ? context?.roomOptions : area?.options;
+  const categories = options
+    ? options.trades.flatMap((code) => {
+        const c = context?.categories.find((cat) => cat.code === code);
+        if (!c) return [];
+        const repairTypes = c.repairTypes
+          .filter((r) => options.codes.includes(r.code))
+          .sort((a, b) => options.codes.indexOf(a.code) - options.codes.indexOf(b.code));
+        return repairTypes.length ? [{ ...c, repairTypes }] : [];
+      })
+    : [];
+  const category = categories.find((c) => c.id === form.categoryId);
+  function changeLocation(locationType: string, publicAreaId = "") {
+    if (locationType === form.locationType && publicAreaId === form.publicAreaId) return;
+    setForm({
+      ...form,
+      locationType,
+      publicAreaId,
+      preferredDate: "",
+      preferredStart: "",
+      preferredEnd: "",
+      categoryId: "",
+      repairTypeId: "",
+      urgency: "MEDIUM",
+    });
+    setOtherProblem("");
+    setDuplicates([]);
+    setError(null);
+  }
+  const shortcuts = categories
+    .flatMap((c) =>
+      c.repairTypes.filter((r) => !r.code.endsWith("_OTHER")).map((r, rank) => ({ c, r, rank })),
+    )
+    .sort((a, b) => a.rank - b.rank)
+    .slice(0, 6);
+
   const repairType = category?.repairTypes.find((r) => r.id === form.repairTypeId);
+  const isOther = repairType?.code.endsWith("_OTHER") ?? false;
 
   useEffect(() => {
-    if (form.locationType !== "public" || !form.publicAreaId || !form.repairTypeId) {
+    if (isOther || form.locationType !== "public" || !form.publicAreaId || !form.repairTypeId) {
       setDuplicates([]);
       return;
     }
+    let active = true;
+    setDuplicates([]);
     const query = new URLSearchParams({
       publicAreaId: form.publicAreaId,
       repairTypeId: form.repairTypeId,
@@ -200,36 +306,78 @@ export function StudentNewRequestPage() {
     apiFetch<{ candidates: DuplicateCandidate[] }>(
       `/requests/duplicate-candidates?${query.toString()}`,
     )
-      .then((result) => setDuplicates(result.candidates))
+      .then((result) => {
+        if (active) setDuplicates(result.candidates);
+      })
       .catch((error) => {
+        if (!active) return;
         setDuplicates([]);
         reportUiError(error);
       });
-  }, [form.locationType, form.publicAreaId, form.repairTypeId]);
+    return () => {
+      active = false;
+    };
+  }, [isOther, form.locationType, form.publicAreaId, form.repairTypeId]);
 
   function selectFiles(list: FileList | null) {
-    const picked = Array.from(list ?? [])
-      .filter(
-        (file) =>
-          ["image/png", "image/jpeg", "image/webp"].includes(file.type) &&
-          file.size <= 5 * 1024 * 1024,
-      )
-      .slice(0, 5);
+    const picked: File[] = [...files],
+      warnings: string[] = [];
+    for (const file of Array.from(list ?? [])) {
+      let reason = "";
+      if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) reason = "格式不支持";
+      else if (!file.size) reason = "空文件";
+      else if (file.size > 5 * 1024 * 1024) reason = "超过 5 MB";
+      else if (picked.length >= 5) reason = "最多上传 5 张";
+      if (reason) warnings.push(file.name + "（" + reason + "）");
+      else picked.push(file);
+    }
     setFiles(picked);
+    setFileWarning(warnings.length ? "以下图片未选入：" + warnings.join("、") : "");
   }
 
+  async function upload(id: string, pending: File[]) {
+    setSaving(true);
+    setError(null);
+    try {
+      for (const file of pending) {
+        await apiFetch("/attachments/request/" + id, {
+          method: "POST",
+          body: JSON.stringify({
+            originalName: file.name,
+            mimeType: file.type,
+            base64Data: await fileToBase64(file),
+            kind: "REQUEST_EVIDENCE",
+          }),
+        });
+        setFiles((current) => current.slice(1));
+      }
+      navigate("/student/requests/" + id, { replace: true });
+    } catch (err) {
+      setError(new Error("申请已创建，图片上传中断。" + errorMessage(err)));
+    } finally {
+      setSaving(false);
+    }
+  }
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (!context) return;
+    if (!context || saving || createdId) return;
+    const { preferredDate, preferredStart, preferredEnd } = form;
+    if (form.locationType === "room" && (preferredDate || preferredStart || preferredEnd)) {
+      if (!preferredDate || !preferredStart || !preferredEnd)
+        return setError(new Error("请完整填写预约日期、开始和结束时间，或全部留空。"));
+      if (preferredEnd <= preferredStart) return setError(new Error("结束时间必须晚于开始时间。"));
+      if (new Date(preferredDate + "T" + preferredStart).getTime() <= Date.now())
+        return setError(new Error("请选择未来的预约时间。"));
+    }
     setSaving(true);
     setError(null);
     try {
       const preferredStartAt =
-        form.preferredDate && form.preferredStart
+        form.locationType === "room" && form.preferredDate && form.preferredStart
           ? new Date(`${form.preferredDate}T${form.preferredStart}:00`).toISOString()
           : undefined;
       const preferredEndAt =
-        form.preferredDate && form.preferredEnd
+        form.locationType === "room" && form.preferredDate && form.preferredEnd
           ? new Date(`${form.preferredDate}T${form.preferredEnd}:00`).toISOString()
           : undefined;
       const result = await apiFetch<{ request: MaintenanceRequest }>("/requests", {
@@ -240,25 +388,16 @@ export function StudentNewRequestPage() {
             : { publicAreaId: form.publicAreaId }),
           categoryId: form.categoryId,
           repairTypeId: form.repairTypeId || undefined,
-          title: form.title,
+          title: isOther ? otherProblem.trim() : form.title,
           description: form.description,
           reportedUrgency: form.urgency,
           preferredStartAt,
           preferredEndAt,
         }),
       });
-      for (const file of files) {
-        await apiFetch(`/attachments/request/${result.request.id}`, {
-          method: "POST",
-          body: JSON.stringify({
-            originalName: file.name,
-            mimeType: file.type,
-            base64Data: await fileToBase64(file),
-            kind: "REQUEST_EVIDENCE",
-          }),
-        });
-      }
-      navigate(`/student/requests/${result.request.id}`);
+      setCreatedId(result.request.id);
+      await draft(key, null).catch(() => setFileWarning("清理草稿失败，请勿重复提交。"));
+      await upload(result.request.id, files);
     } catch (err) {
       setError(err);
     } finally {
@@ -266,6 +405,25 @@ export function StudentNewRequestPage() {
     }
   }
 
+  if (!loaded) return error ? <ErrorBox error={error} /> : <p>正在读取报修表单和草稿…</p>;
+  if (createdId)
+    return (
+      <section className="panel">
+        <h2>报修已提交</h2>
+        <ErrorBox error={error} />
+        <p>{saving ? "正在上传图片…" : "待上传：" + files.map((f) => f.name).join("、")}</p>
+        {!saving && (
+          <div className="execution-actions">
+            <button className="primary-button" onClick={() => void upload(createdId, files)}>
+              重试剩余图片
+            </button>
+            <Link className="secondary-button" to={"/student/requests/" + createdId}>
+              跳过剩余图片，查看报修
+            </Link>
+          </div>
+        )}
+      </section>
+    );
   return (
     <>
       <PageTitle
@@ -276,12 +434,18 @@ export function StudentNewRequestPage() {
       <ErrorBox error={error} />
       <form className="form-layout" onSubmit={submit}>
         <section className="panel form-panel">
+          <div className="draft-line">
+            <span role="status">{notice}</span>
+            <button disabled={saving} type="button" className="text-button" onClick={discard}>
+              清空草稿
+            </button>
+          </div>
           <FormSection no="1" title="问题位置" note="私人房间只能选择当前有效入住的房间。">
             <div className="choice-row">
               <button
                 type="button"
                 className={form.locationType === "room" ? "choice-card selected" : "choice-card"}
-                onClick={() => setForm({ ...form, locationType: "room", publicAreaId: "" })}
+                onClick={() => changeLocation("room")}
               >
                 <strong>我的宿舍</strong>
                 <span>
@@ -293,17 +457,17 @@ export function StudentNewRequestPage() {
               <button
                 type="button"
                 className={form.locationType === "public" ? "choice-card selected" : "choice-card"}
-                onClick={() => setForm({ ...form, locationType: "public" })}
+                onClick={() => form.locationType !== "public" && changeLocation("public")}
               >
                 <strong>公共区域</strong>
-                <span>走廊、公共卫生间等</span>
+                <span>电梯间、走廊、公共卫生间、茶水间</span>
               </button>
             </div>
             {form.locationType === "public" && (
               <select
                 required
                 value={form.publicAreaId}
-                onChange={(e) => setForm({ ...form, publicAreaId: e.target.value })}
+                onChange={(e) => changeLocation("public", e.target.value)}
               >
                 <option value="">请选择公共区域</option>
                 {context?.publicAreas.map((a) => (
@@ -315,19 +479,59 @@ export function StudentNewRequestPage() {
               </select>
             )}
           </FormSection>
-          <FormSection no="2" title="问题类别" note="选择类别后可进一步指定具体维修类型。">
+          <FormSection
+            no="2"
+            title="问题类别"
+            note={
+              options
+                ? "已按" +
+                  (area?.name ?? "我的宿舍") +
+                  "筛选，可直接点选常见问题，或在下方选择类别和“其他”。"
+                : "请先选择具体公共区域。"
+            }
+          >
+            {shortcuts.length > 0 && (
+              <div className="location-shortcuts">
+                {shortcuts.map(({ c, r }) => (
+                  <button
+                    key={r.id}
+                    type="button"
+                    className="secondary-button small"
+                    aria-pressed={form.repairTypeId === r.id}
+                    onClick={() => {
+                      setOtherProblem("");
+                      setForm({
+                        ...form,
+                        categoryId: c.id,
+                        repairTypeId: r.id,
+                        urgency: r.defaultPriority,
+                      });
+                    }}
+                  >
+                    {r.name}
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="field-grid">
               <label>
                 维修类别
                 <select
                   required
+                  disabled={!options}
                   value={form.categoryId}
-                  onChange={(e) =>
-                    setForm({ ...form, categoryId: e.target.value, repairTypeId: "" })
-                  }
+                  onChange={(e) => {
+                    setOtherProblem("");
+                    setForm({
+                      ...form,
+                      categoryId: e.target.value,
+                      repairTypeId: "",
+                      urgency: "MEDIUM",
+                    });
+                  }}
                 >
                   <option value="">请选择</option>
-                  {context?.categories.map((c) => (
+                  {categories.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name}
                     </option>
@@ -338,6 +542,7 @@ export function StudentNewRequestPage() {
                 具体问题
                 <select
                   required
+                  disabled={!category}
                   value={form.repairTypeId}
                   onChange={(e) =>
                     setForm({
@@ -350,17 +555,37 @@ export function StudentNewRequestPage() {
                   }
                 >
                   <option value="">请选择</option>
-                  {category?.repairTypes.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.name}
-                    </option>
-                  ))}
+                  {category?.repairTypes
+                    .slice()
+                    .sort(
+                      (a, b) =>
+                        Number(a.code.endsWith("_OTHER")) - Number(b.code.endsWith("_OTHER")),
+                    )
+                    .map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.name}
+                        {r.code.endsWith("_OTHER") ? "（请填写）" : ""}
+                      </option>
+                    ))}
                 </select>
               </label>
             </div>
+            {isOther && (
+              <label>
+                其他问题（将作为报修标题）
+                <input
+                  required
+                  pattern=".*\S.*"
+                  maxLength={100}
+                  value={otherProblem}
+                  onChange={(e) => setOtherProblem(e.target.value)}
+                  placeholder="请填写具体故障，如浴室排气扇不转"
+                />
+              </label>
+            )}
             {repairType && (
               <div className="estimate-hint">
-                历史动态预计维修时间：
+                参考维修时长：
                 <strong>约 {repairType.estimatedDurationMinutes ?? "—"} 分钟</strong>
               </div>
             )}
@@ -370,27 +595,29 @@ export function StudentNewRequestPage() {
                 <p>
                   同一公共区域近期已有相同维修类型的开放申请。你仍可继续提交，管理员会判断是否合并为同一维修任务。
                 </p>
-                {duplicates.map((item) => (
-                  <div key={item.id}>
-                    <span>{item.requestNo}</span>
-                    <b>{item.title}</b>
-                    <StatusBadge status={item.status} />
+                {duplicates.map((item, i) => (
+                  <div key={item.createdAt + i}>
+                    <b>{displayChineseText(item.title).replace(/\s*\[[\da-f]{8,}\]/gi, "")}</b>
+                    <span>提交于 {formatDate(item.createdAt)}</span>
+                    <span>{item.status}</span>
                   </div>
                 ))}
               </div>
             )}
           </FormSection>
           <FormSection no="3" title="问题描述" note="描述具体故障现象，不需要自行判断专业原因。">
-            <label>
-              简短标题
-              <input
-                required
-                maxLength={100}
-                value={form.title}
-                onChange={(e) => setForm({ ...form, title: e.target.value })}
-                placeholder="例如：卫生间水龙头持续漏水"
-              />
-            </label>
+            {!isOther && (
+              <label>
+                简短标题
+                <input
+                  required
+                  maxLength={100}
+                  value={form.title}
+                  onChange={(e) => setForm({ ...form, title: e.target.value })}
+                  placeholder="例如：卫生间水龙头持续漏水"
+                />
+              </label>
+            )}
             <label>
               详细描述
               <textarea
@@ -426,56 +653,55 @@ export function StudentNewRequestPage() {
                 type="file"
                 accept="image/png,image/jpeg,image/webp"
                 multiple
-                onChange={(e) => selectFiles(e.target.files)}
+                onChange={(e) => {
+                  selectFiles(e.target.files);
+                  e.target.value = "";
+                }}
               />
               <span>{files.length ? `已选择 ${files.length} 张` : "点击选择现场图片"}</span>
             </label>
+            {fileWarning && (
+              <div role="alert" className="error-box">
+                {fileWarning}
+              </div>
+            )}
             {files.length > 0 && (
               <div className="file-list">
-                {files.map((file) => (
+                {files.map((file, index) => (
                   <div key={`${file.name}-${file.size}`}>
                     <strong>{file.name}</strong>
                     <small>{Math.round(file.size / 1024)} KB</small>
+                    <button
+                      type="button"
+                      className="text-button"
+                      onClick={() => setFiles((current) => current.filter((_, i) => i !== index))}
+                    >
+                      移除
+                    </button>
                   </div>
                 ))}
               </div>
             )}
           </FormSection>
-          <FormSection
-            no="5"
-            title="方便上门的时间"
-            note="这是学生偏好时间，最终维修排期由管理员结合人员、技能和物料确认。"
-          >
-            <div className="field-grid three">
-              <label>
-                日期
-                <input
-                  type="date"
-                  value={form.preferredDate}
-                  onChange={(e) => setForm({ ...form, preferredDate: e.target.value })}
-                />
-              </label>
-              <label>
-                开始
-                <input
-                  type="time"
-                  value={form.preferredStart}
-                  onChange={(e) => setForm({ ...form, preferredStart: e.target.value })}
-                />
-              </label>
-              <label>
-                结束
-                <input
-                  type="time"
-                  value={form.preferredEnd}
-                  onChange={(e) => setForm({ ...form, preferredEnd: e.target.value })}
-                />
-              </label>
-            </div>
-          </FormSection>
+          {form.locationType === "room" && (
+            <FormSection
+              no="5"
+              title="方便上门的时间"
+              note="选填。请选择未来的时段，时间按 5 分钟一档，可上下滚动或拖动。"
+            >
+              <VisitTime
+                date={form.preferredDate}
+                start={form.preferredStart}
+                end={form.preferredEnd}
+                change={(preferredDate, preferredStart, preferredEnd) =>
+                  setForm({ ...form, preferredDate, preferredStart, preferredEnd })
+                }
+              />
+            </FormSection>
+          )}
           <div className="form-actions">
             <Link className="secondary-button" to="/student/requests">
-              取消
+              保存并离开
             </Link>
             <button className="primary-button" disabled={saving || !context}>
               {saving ? "正在提交…" : "提交报修"}
@@ -486,14 +712,14 @@ export function StudentNewRequestPage() {
           <div className="tip-card">
             <strong>报修小贴士</strong>
             <ol>
-              <li>公共区域重复申请会保留独立编号，管理员可关联到同一 WorkOrder。</li>
+              <li>公共区域重复申请会保留独立编号，管理员可关联到同一张工单。</li>
               <li>上传清晰现场图片可减少往返确认。</li>
               <li>紧急安全风险仍应使用学校既有应急渠道。</li>
             </ol>
           </div>
           <div className="tip-card blue">
             <strong>Navi 可以帮你找功能</strong>
-            <p>如果不确定下一步去哪里，可点击右下角 AI 按钮直接提问。</p>
+            <p>如果不确定下一步去哪里，可点击右下角的助手按钮直接提问。</p>
           </div>
         </aside>
       </form>
@@ -528,6 +754,9 @@ export function FormSection({
 
 export function StudentRequestDetailPage() {
   const { id } = useParams();
+  const [adding, setAdding] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState<unknown>(null);
   const [item, setItem] = useState<MaintenanceRequest | null>(null);
   const [error, setError] = useState<unknown>(null);
   useEffect(() => {
@@ -539,14 +768,47 @@ export function StudentRequestDetailPage() {
   if (error) return <ErrorBox error={error} />;
   if (!item) return <div className="loading-card">正在加载报修详情…</div>;
   const wo = item.workOrderLinks?.[0]?.workOrder;
+  const history = [
+    ...(item.statusHistory ?? []),
+    ...(wo?.statusHistory ?? []).map((h) => ({ ...h, reason: null })),
+  ].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   return (
     <>
       <PageTitle
         eyebrow={item.requestNo}
         title={displayChineseText(item.title)}
         description={`${locationText(item)} · ${displayChineseText(item.category?.name) || "维修"}`}
-        actions={<StatusBadge status={wo?.status ?? item.status} />}
+        actions={
+          <div className="execution-actions">
+            <StatusBadge status={wo?.status ?? item.status} />
+            {item.status === "SUBMITTED" && !wo && (
+              <button
+                className="secondary-button"
+                disabled={cancelling}
+                onClick={async () => {
+                  if (!window.confirm("确认撤销这条报修？撤销后需重新提交。")) return;
+                  setCancelling(true);
+                  try {
+                    await apiFetch("/requests/" + item.id + "/cancel", { method: "PATCH" });
+                    setItem({ ...item, status: "CANCELLED" });
+                    const r = await apiFetch<{ request: MaintenanceRequest }>(
+                      "/requests/" + item.id,
+                    );
+                    setItem(r.request);
+                  } catch (err) {
+                    setCancelError(err);
+                  } finally {
+                    setCancelling(false);
+                  }
+                }}
+              >
+                撤销报修
+              </button>
+            )}
+          </div>
+        }
       />
+      <ErrorBox error={cancelError} />
       <div className="detail-grid">
         <section className="panel">
           <h2>问题信息</h2>
@@ -559,7 +821,49 @@ export function StudentRequestDetailPage() {
             />
             <Info label="维修类型" value={item.repairType?.name ?? "待管理员确认"} />
           </div>
-          <div className="description-box">{item.description}</div>
+          <div className="description-box">{displayChineseText(item.description)}</div>
+          {item.status === "SUBMITTED" && (item.attachments?.length ?? 0) < 5 && (
+            <label>
+              补传图片（每张不超过 5 MB）
+              <input
+                type="file"
+                disabled={adding}
+                accept="image/png,image/jpeg,image/webp"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  if (!file) return;
+                  setAdding(true);
+                  setCancelError(null);
+                  try {
+                    if (
+                      !["image/png", "image/jpeg", "image/webp"].includes(file.type) ||
+                      !file.size ||
+                      file.size > 5242880
+                    )
+                      throw new Error("请选择不超过 5 MB 的有效图片。");
+                    await apiFetch("/attachments/request/" + item.id, {
+                      method: "POST",
+                      body: JSON.stringify({
+                        originalName: file.name,
+                        mimeType: file.type,
+                        kind: "REQUEST_EVIDENCE",
+                        base64Data: await fileToBase64(file),
+                      }),
+                    });
+                    setItem(
+                      (await apiFetch<{ request: MaintenanceRequest }>("/requests/" + item.id))
+                        .request,
+                    );
+                  } catch (err) {
+                    setCancelError(err);
+                  } finally {
+                    setAdding(false);
+                  }
+                }}
+              />
+            </label>
+          )}
           {item.attachments?.length ? (
             <>
               <h2 className="section-gap">现场图片</h2>
@@ -581,7 +885,7 @@ export function StudentRequestDetailPage() {
             </>
           ) : null}
           {item.rejectionReason && (
-            <div className="error-box">驳回原因：{item.rejectionReason}</div>
+            <div className="error-box">驳回原因：{displayChineseText(item.rejectionReason)}</div>
           )}
           {wo && (
             <div className="linked-workorder">
@@ -589,6 +893,13 @@ export function StudentRequestDetailPage() {
               <span>{wo.workOrderNo}</span>
               <StatusBadge status={wo.status} />
               <small>
+                {wo.repairPlan?.scheduledStartAt && (
+                  <>
+                    预约：{formatDate(wo.repairPlan.scheduledStartAt)} 至{" "}
+                    {formatDate(wo.repairPlan.scheduledEndAt)}
+                    <br />
+                  </>
+                )}
                 预计 {wo.estimatedDurationMinutes ?? "—"} 分钟
                 {wo.actualRepairDurationMinutes
                   ? ` · 实际 ${wo.actualRepairDurationMinutes} 分钟`
@@ -600,8 +911,8 @@ export function StudentRequestDetailPage() {
         <aside className="panel">
           <h2>处理进度</h2>
           <div className="timeline">
-            {item.statusHistory?.length ? (
-              item.statusHistory.map((h) => (
+            {history.length ? (
+              history.map((h) => (
                 <div className="timeline-item" key={h.id}>
                   <span />
                   <div>

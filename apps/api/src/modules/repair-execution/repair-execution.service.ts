@@ -299,7 +299,11 @@ export async function getWorkerExecutionDetail(actor: RequestActor, workOrderId:
   // Historical tasks remain visible to the worker who owned the assignment.
   // Mutation methods still call getWorkerContext and require an ACTIVE assignment.
   const assignment = await prisma.workAssignment.findFirst({
-    where: { workOrderId, workerProfileId: profile.id },
+    where: {
+      workOrderId,
+      workerProfileId: profile.id,
+      status: { in: [AssignmentStatus.ACTIVE, AssignmentStatus.COMPLETED] },
+    },
     select: { id: true },
   });
   if (!assignment) {
@@ -339,6 +343,16 @@ export async function startRepair(
 
   const startedAt = input.startedAt ?? new Date();
   await prisma.$transaction(async (transaction) => {
+    const claim = await transaction.workOrder.updateMany({
+      where: {
+        id: workOrderId,
+        version: workOrder.version,
+        status: workOrder.status,
+        assignments: { some: { status: "ACTIVE", workerProfile: { userId: actor.id } } },
+      },
+      data: { version: { increment: 1 } },
+    });
+    if (!claim.count) throw new HttpError(409, "ORDER_CHANGED", "工单或派工已变化，请刷新后重试。");
     await transaction.repairRecord.create({
       data: {
         workOrderId,
@@ -350,7 +364,7 @@ export async function startRepair(
     });
     await transaction.workOrder.update({
       where: { id: workOrderId },
-      data: { status: WorkOrderStatus.IN_PROGRESS, version: { increment: 1 } },
+      data: { status: WorkOrderStatus.IN_PROGRESS },
     });
     await transaction.workOrderStatusHistory.create({
       data: {
@@ -403,6 +417,16 @@ export async function pauseRepair(
   const endedAt = input.endedAt ?? new Date();
 
   await prisma.$transaction(async (transaction) => {
+    const claim = await transaction.workOrder.updateMany({
+      where: {
+        id: workOrderId,
+        version: workOrder.version,
+        status: workOrder.status,
+        assignments: { some: { status: "ACTIVE", workerProfile: { userId: actor.id } } },
+      },
+      data: { version: { increment: 1 } },
+    });
+    if (!claim.count) throw new HttpError(409, "ORDER_CHANGED", "工单或派工已变化，请刷新后重试。");
     await closeOpenRecord(transaction, openRecord, {
       endedAt,
       result: RepairRecordResult.PAUSED,
@@ -446,6 +470,16 @@ export async function resumeRepair(
   const startedAt = input.startedAt ?? new Date();
 
   await prisma.$transaction(async (transaction) => {
+    const claim = await transaction.workOrder.updateMany({
+      where: {
+        id: workOrderId,
+        version: workOrder.version,
+        status: workOrder.status,
+        assignments: { some: { status: "ACTIVE", workerProfile: { userId: actor.id } } },
+      },
+      data: { version: { increment: 1 } },
+    });
+    if (!claim.count) throw new HttpError(409, "ORDER_CHANGED", "工单或派工已变化，请刷新后重试。");
     await transaction.repairRecord.create({
       data: {
         workOrderId,
@@ -458,7 +492,7 @@ export async function resumeRepair(
     if (workOrder.status === WorkOrderStatus.WAITING_FOR_PARTS) {
       await transaction.workOrder.update({
         where: { id: workOrderId },
-        data: { status: WorkOrderStatus.IN_PROGRESS, version: { increment: 1 } },
+        data: { status: WorkOrderStatus.IN_PROGRESS },
       });
       await transaction.workOrderStatusHistory.create({
         data: {
@@ -504,6 +538,16 @@ export async function waitForParts(
   const endedAt = input.endedAt ?? new Date();
 
   await prisma.$transaction(async (transaction) => {
+    const claim = await transaction.workOrder.updateMany({
+      where: {
+        id: workOrderId,
+        version: workOrder.version,
+        status: workOrder.status,
+        assignments: { some: { status: "ACTIVE", workerProfile: { userId: actor.id } } },
+      },
+      data: { version: { increment: 1 } },
+    });
+    if (!claim.count) throw new HttpError(409, "ORDER_CHANGED", "工单或派工已变化，请刷新后重试。");
     await closeOpenRecord(transaction, openRecord, {
       endedAt,
       result: RepairRecordResult.WAITING_FOR_PARTS,
@@ -513,7 +557,7 @@ export async function waitForParts(
     const total = await updateActualRepairTotal(transaction, workOrderId);
     await transaction.workOrder.update({
       where: { id: workOrderId },
-      data: { status: WorkOrderStatus.WAITING_FOR_PARTS, version: { increment: 1 } },
+      data: { status: WorkOrderStatus.WAITING_FOR_PARTS },
     });
     await transaction.workOrderStatusHistory.create({
       data: {
@@ -562,6 +606,15 @@ export async function completeRepair(
   const endedAt = input.endedAt ?? new Date();
 
   await prisma.$transaction(async (transaction) => {
+    await transaction.$queryRaw`SELECT id FROM "WorkOrder" WHERE id = ${workOrderId} FOR UPDATE`;
+    if (await transaction.partRequest.count({ where: { workOrderId, status: "PENDING" } }))
+      throw new HttpError(409, "PART_PENDING", "还有配件申请待审批，请先联系管理员处理。");
+    const current = await transaction.workOrder.findUniqueOrThrow({ where: { id: workOrderId } });
+    if (
+      current.status !== "IN_PROGRESS" ||
+      current.version !== (input.version ?? workOrder.version)
+    )
+      throw new HttpError(409, "ORDER_CHANGED", "工单已变化，请刷新核对配件用量。");
     const finalRecord = await closeOpenRecord(transaction, openRecord, {
       endedAt,
       result: RepairRecordResult.WORK_COMPLETED,

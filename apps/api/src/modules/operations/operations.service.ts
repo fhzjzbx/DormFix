@@ -199,9 +199,9 @@ async function adminRecipientIds() {
       role: { in: [UserRole.HOUSING_ADMIN, UserRole.SYSTEM_ADMIN] },
       status: "ACTIVE",
     },
-    select: { id: true },
+    select: { id: true, role: true },
   });
-  return admins.map((admin) => admin.id);
+  return admins;
 }
 
 export async function scanOperationalExceptions(
@@ -221,7 +221,7 @@ export async function scanOperationalExceptions(
       continue;
     }
 
-    const recipients = new Set(admins);
+    const recipients = new Set(admins.map((a) => a.id));
     if (issue.type === "MISSED_SCHEDULE" || issue.type === "WAITING_FOR_PARTS_LONG") {
       for (const workerId of issue.assignedWorkerIds) recipients.add(workerId);
     }
@@ -234,7 +234,11 @@ export async function scanOperationalExceptions(
             type: NotificationType.SYSTEM,
             title: issue.title,
             body: issue.message,
-            route: issue.route,
+            route: issue.assignedWorkerIds.includes(recipientId)
+              ? "/worker/tasks/" + issue.workOrderId
+              : admins.find((a) => a.id === recipientId)?.role === "SYSTEM_ADMIN"
+                ? "/system/operations"
+                : issue.route,
           },
         });
       }

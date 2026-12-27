@@ -46,7 +46,22 @@ export function findRequestById(requestId: string) {
       statusHistory: { orderBy: { createdAt: "asc" } },
       workOrderLinks: {
         where: { active: true },
-        include: { workOrder: true },
+        include: {
+          workOrder: {
+            select: {
+              id: true,
+              workOrderNo: true,
+              status: true,
+              estimatedDurationMinutes: true,
+              actualRepairDurationMinutes: true,
+              repairPlan: { select: { scheduledStartAt: true, scheduledEndAt: true } },
+              statusHistory: {
+                select: { id: true, toStatus: true, createdAt: true },
+                orderBy: { createdAt: "asc" },
+              },
+            },
+          },
+        },
       },
     },
   });
@@ -76,7 +91,7 @@ export function listStudentRequests(studentId: string, roomId: string, dormitory
       },
       workOrderLinks: {
         where: { active: true },
-        include: { workOrder: true },
+        include: { workOrder: { select: { id: true, workOrderNo: true, status: true } } },
       },
     },
     orderBy: { createdAt: "desc" },

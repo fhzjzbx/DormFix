@@ -1,3 +1,4 @@
+import { locationOptions } from "./location-options";
 import { prisma } from "../../config/database";
 import { HttpError } from "../../utils/http-error";
 
@@ -69,7 +70,9 @@ export async function getStudentFormContext(studentId: string) {
         },
       },
     },
+    roomOptions: locationOptions(),
     publicAreas: publicAreas.map((area) => ({
+      options: locationOptions(area),
       id: area.id,
       code: area.code,
       name: area.name,

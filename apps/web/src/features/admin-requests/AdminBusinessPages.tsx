@@ -20,6 +20,7 @@ import {
   formatDate,
   highestPriority,
   locationText,
+  openAttachment,
   priorityLabel,
   statusLabel,
 } from "../shared/page-ui";
@@ -55,6 +56,24 @@ export function AdminDashboardPage() {
   const { user } = useAuth();
   const [requests, setRequests] = useState<MaintenanceRequest[]>([]);
   const [orders, setOrders] = useState<WorkOrderSummary[]>([]);
+  const [pending, setPending] = useState<number>();
+  useEffect(() => {
+    let active = true;
+    const refresh = () =>
+      apiFetch<{ pendingCount: number }>("/inventory/alerts")
+        .then((r) => {
+          if (active) setPending(r.pendingCount);
+        })
+        .catch(reportUiError);
+    void refresh();
+    const timer = window.setInterval(refresh, 15000);
+    window.addEventListener("focus", refresh);
+    return () => {
+      active = false;
+      clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+    };
+  }, []);
   const [issues, setIssues] = useState<OperationalIssue[]>([]);
   useEffect(() => {
     Promise.all([
@@ -73,7 +92,7 @@ export function AdminDashboardPage() {
     <>
       <div className="welcome-banner admin">
         <div>
-          <span className="eyebrow">Operations Center</span>
+          <span className="eyebrow">运营中心</span>
           <h1>您好，{user?.displayName}！</h1>
           <p>实时掌握报修审核、维修资源、现场验收与异常任务，保持校园维修流程可控可追踪。</p>
         </div>
@@ -86,6 +105,10 @@ export function AdminDashboardPage() {
           <b>›</b>
         </Link>
       </div>
+      <Link className="approval-link" to="/admin/inventory?view=requests">
+        <strong aria-live="polite">配件申请待审批 {pending ?? "…"} 份</strong>
+        <span>查看审批 ›</span>
+      </Link>
       <div className="metric-grid">
         <Metric
           label="待审核"
@@ -127,7 +150,7 @@ export function AdminDashboardPage() {
               <Link key={o.id} to={`/admin/work-orders/${o.id}`}>
                 <div>
                   <strong>{o.workOrderNo}</strong>
-                  <span>{o.title}</span>
+                  <span>{displayChineseText(o.title)}</span>
                 </div>
                 <StatusBadge status={o.status} />
               </Link>
@@ -146,7 +169,9 @@ export function AdminDashboardPage() {
             <div className="issue-list">
               {issues.slice(0, 4).map((i) => (
                 <Link key={i.key} to={i.route}>
-                  <span className={`severity ${i.severity.toLowerCase()}`}>{i.severity}</span>
+                  <span className={`severity ${i.severity.toLowerCase()}`}>
+                    {displayChineseText(i.severity)}
+                  </span>
                   <div>
                     <strong>{displayChineseText(i.title)}</strong>
                     <small>{i.workOrderNo}</small>
@@ -177,7 +202,51 @@ export function AdminRequestsPage() {
     void load();
   }, []);
   const accepted = items.filter((item) => item.status === "ACCEPTED");
+  function matches(item: MaintenanceRequest) {
+    const result = new Map<
+      string,
+      NonNullable<MaintenanceRequest["workOrderLinks"]>[number]["workOrder"]
+    >();
+    for (const other of items) {
+      if (
+        !item.repairType ||
+        other.repairType?.id !== item.repairType.id ||
+        !(item.publicArea?.id
+          ? item.publicArea.id === other.publicArea?.id
+          : item.room?.id && item.room.id === other.room?.id)
+      )
+        continue;
+      for (const { workOrder: w } of other.workOrderLinks ?? [])
+        if (
+          ["CREATED", "ASSIGNED", "SCHEDULED", "IN_PROGRESS", "WAITING_FOR_PARTS"].includes(
+            w.status,
+          )
+        )
+          result.set(w.id, w);
+    }
+    return [...result.values()];
+  }
+  async function attach(item: MaintenanceRequest, id: string, no: string) {
+    if (
+      !window.confirm(
+        "确认 " + item.requestNo + " 与 " + no + " 是同一故障？关联后沿用原派工和配件计划。",
+      )
+    )
+      return;
+    setBusy(item.id);
+    setError(null);
+    try {
+      await apiFetch("/admin/work-orders/" + id + "/requests/" + item.id, { method: "POST" });
+      navigate("/admin/work-orders/" + id);
+    } catch (e) {
+      setError(e);
+      await load();
+    } finally {
+      setBusy(null);
+    }
+  }
   function duplicateCount(item: MaintenanceRequest) {
+    if (item.repairType?.code?.endsWith("_OTHER")) return 0;
     return accepted.filter(
       (other) =>
         other.id !== item.id &&
@@ -202,10 +271,8 @@ export function AdminRequestsPage() {
       if (decision === "ACCEPT" && !repairTypeId) {
         throw new Error("该申请尚未指定具体维修类型，请让学生补充后再受理。");
       }
-      const reason =
-        decision === "REJECT"
-          ? window.prompt("请输入驳回原因：") || "信息不符合维修受理范围。"
-          : undefined;
+      const reason = decision === "REJECT" ? window.prompt("请输入驳回原因：")?.trim() : undefined;
+      if (decision === "REJECT" && !reason) return;
       await apiFetch(`/admin/requests/${item.id}/review`, {
         method: "PATCH",
         body: JSON.stringify({ decision, repairTypeId, reason }),
@@ -219,6 +286,25 @@ export function AdminRequestsPage() {
   }
   async function createFromRequests(requests: MaintenanceRequest[]) {
     if (!requests.length) return;
+    if (
+      requests.length > 1 &&
+      !window.confirm(
+        "请确认以下申请属于同一故障，合并后共用一张工单：\n" +
+          requests
+            .map(
+              (r) =>
+                r.requestNo +
+                " " +
+                locationText(r) +
+                " " +
+                displayChineseText(r.title) +
+                "：" +
+                displayChineseText(r.description),
+            )
+            .join("\n"),
+      )
+    )
+      return;
     setBusy("merge");
     setError(null);
     try {
@@ -227,6 +313,10 @@ export function AdminRequestsPage() {
         body: JSON.stringify({
           requestIds: requests.map((item) => item.id),
           priority: highestPriority(requests),
+          description:
+            requests.length > 1
+              ? requests.map((r) => r.requestNo + " " + r.description).join("\n")
+              : undefined,
           title:
             requests.length > 1
               ? `${requests[0]?.repairType?.name ?? "公共区域"}统一维修任务`
@@ -248,7 +338,7 @@ export function AdminRequestsPage() {
       <PageTitle
         eyebrow="Request Review"
         title="报修审核"
-        description="公共区域同类申请可保留独立编号并合并到一个 WorkOrder，避免重复派工。"
+        description="公共区域同类申请可保留独立编号并合并到一张工单，避免重复派工。"
         actions={
           selectedItems.length > 1 ? (
             <button
@@ -284,6 +374,12 @@ export function AdminRequestsPage() {
                     {i.status === "ACCEPTED" && (
                       <input
                         type="checkbox"
+                        disabled={selectedItems.some(
+                          (r) =>
+                            r.room?.id !== i.room?.id ||
+                            r.publicArea?.id !== i.publicArea?.id ||
+                            r.repairType?.id !== i.repairType?.id,
+                        )}
                         checked={selected.has(i.id)}
                         onChange={() => toggle(i.id)}
                         aria-label={`选择 ${i.requestNo}`}
@@ -295,11 +391,32 @@ export function AdminRequestsPage() {
                     <small>{formatDate(i.createdAt)}</small>
                   </td>
                   <td>
-                    <strong>{i.title}</strong>
+                    <strong>{displayChineseText(i.title)}</strong>
                     <small>
                       {i.category?.name} · {i.repairType?.name ?? "待确认类型"}
                       {i.attachments?.length ? ` · 📎${i.attachments.length}` : ""}
                     </small>
+                    <details>
+                      <summary>申请详情与图片</summary>
+                      <p>{displayChineseText(i.description)}</p>
+                      <p>
+                        偏好上门：
+                        {i.publicArea
+                          ? "公共区域由管理员排期"
+                          : i.preferredStartAt
+                            ? formatDate(i.preferredStartAt) + " 至 " + formatDate(i.preferredEndAt)
+                            : "未指定"}
+                      </p>
+                      {i.attachments?.map((a) => (
+                        <button
+                          key={a.id}
+                          className="secondary-button small"
+                          onClick={() => void openAttachment(a).catch(reportUiError)}
+                        >
+                          {a.originalName}
+                        </button>
+                      ))}
+                    </details>
                     {duplicateCount(i) > 0 && (
                       <span className="duplicate-chip">疑似同故障 +{duplicateCount(i)}</span>
                     )}
@@ -328,9 +445,31 @@ export function AdminRequestsPage() {
                       </>
                     )}
                     {i.status === "ACCEPTED" && (
-                      <button disabled={busy === i.id} onClick={() => void createFromRequests([i])}>
-                        生成工单
-                      </button>
+                      <>
+                        <details
+                          className="link-order"
+                          open={matches(i).length > 0}
+                          hidden={!matches(i).length}
+                        >
+                          <summary>可关联已有工单（{matches(i).length}）</summary>
+                          {matches(i).map((w) => (
+                            <div key={w.id}>
+                              <Link target="_blank" to={"/admin/work-orders/" + w.id}>
+                                {w.workOrderNo} · {statusLabel[w.status] ?? w.status}
+                              </Link>
+                              <button
+                                disabled={!!busy}
+                                onClick={() => void attach(i, w.id, w.workOrderNo)}
+                              >
+                                确认同一故障并关联
+                              </button>
+                            </div>
+                          ))}
+                        </details>
+                        <button disabled={!!busy} onClick={() => void createFromRequests([i])}>
+                          生成工单
+                        </button>
+                      </>
                     )}
                     {i.workOrderLinks?.[0] && (
                       <Link to={`/admin/work-orders/${i.workOrderLinks[0].workOrder.id}`}>
@@ -359,7 +498,7 @@ export function AdminWorkOrdersPage({ verificationOnly = false }: { verification
   const filtered = orders.filter(
     (o) =>
       (!verificationOnly || ["COMPLETED", "PENDING_VERIFICATION"].includes(o.status)) &&
-      `${o.workOrderNo} ${o.title}`.toLowerCase().includes(query.toLowerCase()),
+      `${o.workOrderNo} ${displayChineseText(o.title)}`.toLowerCase().includes(query.toLowerCase()),
   );
   return (
     <>
@@ -387,16 +526,16 @@ export function AdminWorkOrdersPage({ verificationOnly = false }: { verification
             <Link className="work-card" key={o.id} to={`/admin/work-orders/${o.id}`}>
               <div>
                 <span className="wo-number">{o.workOrderNo}</span>
-                <h3>{o.title}</h3>
+                <h3>{displayChineseText(o.title)}</h3>
                 <p>
                   {o.repairType?.category?.name} · {o.repairType?.name}
                 </p>
               </div>
               <div className="work-meta">
                 <StatusBadge status={o.status} />
-                <small>预计 {o.estimatedDurationMinutes} min</small>
+                <small>预计 {o.estimatedDurationMinutes} 分钟</small>
                 {o.actualRepairDurationMinutes && (
-                  <small>实际 {o.actualRepairDurationMinutes} min</small>
+                  <small>实际 {o.actualRepairDurationMinutes} 分钟</small>
                 )}
               </div>
             </Link>
@@ -411,9 +550,14 @@ export function AdminWorkOrderDetailPage() {
   const { id } = useParams();
   const [order, setOrder] = useState<WorkOrderSummary | null>(null);
   const [parts, setParts] = useState<PartCatalogItem[]>([]);
+  const [priorityChoice, setPriorityChoice] = useState<{ id: string; value: string }>();
+  const dispatchPriority =
+    priorityChoice && priorityChoice.id === order?.id ? priorityChoice.value : order?.priority;
+  const [partsDirty, setPartsDirty] = useState(false);
   const [planParts, setPlanParts] = useState<
     Array<{ partId: string; quantityRequired: number; required: boolean }>
   >([]);
+  const [partQuery, setPartQuery] = useState("");
   const [partId, setPartId] = useState("");
   const [partQty, setPartQty] = useState(1);
   const [error, setError] = useState<unknown>(null);
@@ -421,8 +565,8 @@ export function AdminWorkOrderDetailPage() {
   const [candidates, setCandidates] = useState<DispatchCandidate[]>([]);
   const [start, setStart] = useState(() => {
     const d = new Date(Date.now() + 86400000);
-    d.setMinutes(0, 0, 0);
-    return d.toISOString().slice(0, 16);
+    d.setHours(9, 0, 0, 0);
+    return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
   });
   const load = () =>
     id
@@ -432,6 +576,10 @@ export function AdminWorkOrderDetailPage() {
         ])
           .then(([a, b]) => {
             setOrder(a.workOrder);
+            setPartsDirty(false);
+            setCandidates([]);
+            setPartQuery("");
+            setPartId("");
             setParts(b.parts);
             setPlanParts(
               (a.workOrder.partRequirements ?? []).map((item) => ({
@@ -463,6 +611,28 @@ export function AdminWorkOrderDetailPage() {
     }
   }
   async function assign(candidate: DispatchCandidate) {
+    const slot = Date.parse(start);
+    if (!Number.isFinite(slot) || slot <= new Date().getTime())
+      return setError(new Error("请选择未来的派工时间。"));
+    if (
+      order?.requestLinks?.some(
+        ({ request: r }) =>
+          !r.publicArea &&
+          r.preferredStartAt &&
+          r.preferredEndAt &&
+          (slot < Date.parse(r.preferredStartAt) ||
+            slot + 60000 * (order.scheduledDurationMinutes ?? order.estimatedDurationMinutes) >
+              Date.parse(r.preferredEndAt)),
+      ) &&
+      !window.confirm("排期超出学生偏好时段，请确认已与学生协调。仍要继续吗？")
+    )
+      return;
+    if (
+      assignment &&
+      !window.confirm("确认改派给" + candidate.worker.displayName + "？原维修人员将收到通知。")
+    )
+      return;
+    setError(null);
     if (!id) return;
     setBusy(true);
     try {
@@ -470,8 +640,10 @@ export function AdminWorkOrderDetailPage() {
         method: "POST",
         body: JSON.stringify({
           workerProfileId: candidate.workerProfileId,
+          replaceAssignmentId: assignment?.id,
+          priority: dispatchPriority,
           scheduledStartAt: new Date(start).toISOString(),
-          notes: "Assigned from DormFix administrator UI.",
+          notes: assignment ? "管理员已确认改派。" : "管理员已在派工页面确认派工。",
         }),
       });
       setCandidates([]);
@@ -485,9 +657,8 @@ export function AdminWorkOrderDetailPage() {
   async function verify(result: "PASSED" | "FAILED") {
     if (!id) return;
     const notes =
-      result === "FAILED"
-        ? window.prompt("请输入未通过原因：") || "现场核验未通过，需要继续维修。"
-        : "管理员现场核验通过。";
+      result === "FAILED" ? window.prompt("请输入未通过原因：")?.trim() : "管理员现场核验通过。";
+    if (!notes) return;
     setBusy(true);
     try {
       await apiFetch(`/admin/work-orders/${id}/verification`, {
@@ -501,9 +672,14 @@ export function AdminWorkOrderDetailPage() {
       setBusy(false);
     }
   }
+  function changeParts(change: Parameters<typeof setPlanParts>[0]) {
+    setCandidates([]);
+    setPartsDirty(true);
+    setPlanParts(change);
+  }
   function addPart() {
     if (!partId || partQty < 1) return;
-    setPlanParts((current) => {
+    changeParts((current) => {
       const existing = current.find((item) => item.partId === partId);
       return existing
         ? current.map((item) =>
@@ -514,6 +690,7 @@ export function AdminWorkOrderDetailPage() {
         : [...current, { partId, quantityRequired: partQty, required: true }];
     });
     setPartId("");
+    setPartQuery("");
     setPartQty(1);
   }
   async function saveParts() {
@@ -534,8 +711,62 @@ export function AdminWorkOrderDetailPage() {
   }
   if (error && !order) return <ErrorBox error={error} />;
   if (!order) return <div className="loading-card">正在加载工单…</div>;
-  const assignment =
-    order.assignments?.find((a) => a.status === "ACTIVE") ?? order.assignments?.[0];
+  const groupNames: Record<string, string> = {
+    ELECTRICAL: "电气类",
+    PLUMBING: "水暖类",
+    HVAC: "空调类",
+    DOOR: "门窗类",
+    FURNITURE: "家具类",
+    NETWORK: "网络类",
+  };
+  const groups = new Map<string, PartCatalogItem[]>();
+  for (const p of parts) {
+    const group = groupNames[p.category ?? ""] ?? "其他配件";
+    if (!(group + p.name + p.code).toLowerCase().includes(partQuery.trim().toLowerCase())) continue;
+    const list = groups.get(group) ?? [];
+    list.push(p);
+    groups.set(group, list);
+  }
+  const preferred = order.repairType?.category?.name;
+  const suggestions: Record<string, string[]> = {
+    ELECTRICAL_LIGHT_FAILURE: ["LED-9W", "SWITCH"],
+    ELECTRICAL_SOCKET: ["SOCKET"],
+    ELECTRICAL_SWITCH: ["SWITCH"],
+    ELECTRICAL_POWER: ["FUSE-10A"],
+    ELECTRICAL_FAN: ["FAN-CAP"],
+    ELECTRICAL_WIRING: ["TAPE"],
+    PLUMBING_FAUCET_LEAK: ["VALVE-CARTRIDGE", "GASKET"],
+    PLUMBING_DRAIN: ["DRAIN"],
+    PLUMBING_PIPE: ["GASKET"],
+    PLUMBING_TOILET: ["FLUSH"],
+    PLUMBING_SHOWER: ["SHOWER", "HOSE"],
+    PLUMBING_SUPPLY: ["VALVE-CARTRIDGE"],
+    HVAC_NOT_COOLING: ["AC-FILTER", "AC-SENSOR"],
+    HVAC_HEATING: ["AC-SENSOR"],
+    HVAC_DRIP: ["AC-DRAIN"],
+    HVAC_NOISE: ["AC-PAD"],
+    HVAC_START: ["AC-REMOTE", "BATTERY"],
+    HVAC_REMOTE: ["AC-REMOTE", "BATTERY"],
+    DOOR_GLASS: ["GLASS"],
+    NETWORK_WIFI: ["AP"],
+    DOOR_LOCK: ["LOCK"],
+    DOOR_HINGE: ["HINGE", "ROLLER", "HANDLE"],
+    DOOR_SCREEN: ["SCREEN"],
+    FURNITURE_BED: ["BOLT", "BRACKET"],
+    FURNITURE_DESK: ["FOOT", "BRACKET"],
+    FURNITURE_CABINET: ["CABINET", "SLIDE"],
+    FURNITURE_LADDER: ["RAIL", "BOLT"],
+    NETWORK_OFFLINE: ["LAN", "RJ45"],
+    NETWORK_PORT: ["MODULE", "PANEL"],
+    NETWORK_SLOW: ["LAN", "COUPLER"],
+  };
+  const suggested = parts.filter((p) =>
+    suggestions[order.repairType?.code ?? ""]?.includes(p.code.replace(/^PART-/, "")),
+  );
+
+  const unitOf = (part?: PartCatalogItem) =>
+    !part?.unit || part.unit === "piece" ? "件" : part.unit;
+  const assignment = order.assignments?.find((a) => a.status === "ACTIVE");
   return (
     <>
       <PageTitle
@@ -549,15 +780,72 @@ export function AdminWorkOrderDetailPage() {
         <section className="panel">
           <div className="detail-info four">
             <Info label="优先级" value={priorityLabel[order.priority] ?? order.priority} />
-            <Info label="动态预计" value={`${order.estimatedDurationMinutes} min`} />
+            <Info label="动态预计" value={`${order.estimatedDurationMinutes} 分钟`} />
             <Info
               label="实际维修"
               value={
-                order.actualRepairDurationMinutes ? `${order.actualRepairDurationMinutes} min` : "—"
+                order.actualRepairDurationMinutes
+                  ? `${order.actualRepairDurationMinutes} 分钟`
+                  : "—"
               }
             />
             <Info label="目标完成" value={formatDate(order.targetCompletionAt)} />
           </div>
+          <h2>{locationText(order)}</h2>
+          {order.requestLinks?.map(({ request: r }) => (
+            <article key={r.id}>
+              <strong>
+                {r.requestNo} · {displayChineseText(r.title)}
+              </strong>
+              <p>{displayChineseText(r.description)}</p>
+              <p>
+                偏好上门：
+                {r.publicArea
+                  ? "公共区域由管理员排期"
+                  : r.preferredStartAt
+                    ? formatDate(r.preferredStartAt) + " 至 " + formatDate(r.preferredEndAt)
+                    : "未指定"}
+              </p>
+              {r.attachments?.map((a) => (
+                <button
+                  className="secondary-button small"
+                  key={a.id}
+                  onClick={() => void openAttachment(a).catch(reportUiError)}
+                >
+                  {a.originalName}
+                </button>
+              ))}
+            </article>
+          ))}
+          {order.assignments
+            ?.filter((a) => a.status === "REASSIGNED")
+            .map((a) => (
+              <p key={a.id}>原执行人：{a.workerProfile.user.displayName}（已改派）</p>
+            ))}
+          {Boolean(order.repairRecords?.length) && <h2>维修与用料记录</h2>}
+          {order.repairRecords?.map((r) => (
+            <article key={r.id}>
+              <strong>
+                {formatDate(r.startedAt)} 至 {formatDate(r.endedAt)} ·{" "}
+                {displayChineseText(r.result)}
+              </strong>
+              <p>
+                {displayChineseText(r.workDescription)} {displayChineseText(r.pauseReason)}
+              </p>
+              {r.partConsumptions?.map((p, i) => (
+                <p key={i}>
+                  {p.part.name} × {p.quantity}
+                  {p.part.unit}
+                </p>
+              ))}
+            </article>
+          ))}
+          {order.verifications?.map((v) => (
+            <p key={v.id}>
+              {formatDate(v.verifiedAt)} · {v.result === "PASSED" ? "验收通过" : "验收未通过"} ·{" "}
+              {displayChineseText(v.notes)}
+            </p>
+          ))}
           <h2>维修计划</h2>
           <div className="description-box">
             {displayChineseText(order.description) || "暂无补充说明"}
@@ -565,7 +853,12 @@ export function AdminWorkOrderDetailPage() {
           <div className="planning-grid">
             <Info
               label="维修人员"
-              value={assignment?.workerProfile.user.displayName ?? "尚未派工"}
+              value={
+                assignment?.workerProfile.user.displayName ??
+                order.assignments?.find((a) => a.status === "COMPLETED")?.workerProfile.user
+                  .displayName ??
+                "尚未派工"
+              }
             />
             <Info label="计划开始" value={formatDate(order.repairPlan?.scheduledStartAt)} />
             <Info label="计划结束" value={formatDate(order.repairPlan?.scheduledEndAt)} />
@@ -589,22 +882,72 @@ export function AdminWorkOrderDetailPage() {
                   保存配件计划
                 </button>
               </div>
+              {suggested.length > 0 && (
+                <div className="stock-extra">
+                  <strong>按故障推荐 · 点击选择后确认数量</strong>
+                  <div className="execution-actions">
+                    {suggested.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        className="secondary-button small"
+                        disabled={busy}
+                        onClick={() => {
+                          setPartQuery("");
+                          setPartId(p.id);
+                          setPartQty(1);
+                        }}
+                      >
+                        {p.name} · 可用 {p.quantityAvailable}
+                        {unitOf(p)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <input
+                type="search"
+                aria-label="搜索配件"
+                autoComplete="off"
+                placeholder="按类别、名称或编号搜索配件"
+                value={partQuery}
+                onChange={(e) => {
+                  setPartQuery(e.target.value);
+                  setPartId("");
+                }}
+              />
               <div className="inline-form">
-                <select value={partId} onChange={(e) => setPartId(e.target.value)}>
-                  <option value="">选择配件</option>
-                  {parts.map((part) => (
-                    <option key={part.id} value={part.id}>
-                      {part.name} · 可用 {part.quantityAvailable} {part.unit}
-                    </option>
-                  ))}
+                <select
+                  aria-label="选择配件"
+                  value={partId}
+                  onChange={(e) => setPartId(e.target.value)}
+                >
+                  <option value="">{groups.size ? "选择配件" : "未找到匹配配件"}</option>
+                  {Array.from(groups)
+                    .sort(([a], [b]) => Number(b === preferred) - Number(a === preferred))
+                    .map(([name, list]) => (
+                      <optgroup key={name} label={name === preferred ? name + " · 当前类别" : name}>
+                        {list.map((part) => (
+                          <option key={part.id} value={part.id}>
+                            {part.name} · 可用 {part.quantityAvailable} {unitOf(part)}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))}
                 </select>
                 <input
                   type="number"
                   min="1"
+                  aria-label="添加数量"
                   value={partQty}
-                  onChange={(e) => setPartQty(Math.max(1, Number(e.target.value) || 1))}
+                  onChange={(e) => setPartQty(Math.max(1, Math.floor(Number(e.target.value)) || 1))}
                 />
-                <button type="button" onClick={addPart}>
+                <button
+                  className="primary-button small"
+                  disabled={busy || !partId}
+                  type="button"
+                  onClick={addPart}
+                >
                   添加
                 </button>
               </div>
@@ -616,20 +959,31 @@ export function AdminWorkOrderDetailPage() {
                       <div>
                         <strong>{part?.name ?? item.partId}</strong>
                         <small>
-                          库存可用 {part?.quantityAvailable ?? 0} {part?.unit ?? ""}
+                          库存可用 {part?.quantityAvailable ?? 0} {unitOf(part)}
+                          {item.quantityRequired > (part?.quantityAvailable ?? 0) && (
+                            <b className="danger-link">
+                              {" "}
+                              · 缺 {item.quantityRequired - (part?.quantityAvailable ?? 0)}{" "}
+                              {unitOf(part)}
+                            </b>
+                          )}
                         </small>
                       </div>
                       <input
                         type="number"
                         min="1"
+                        aria-label={(part?.name ?? "配件") + "需求数量"}
                         value={item.quantityRequired}
                         onChange={(e) =>
-                          setPlanParts((current) =>
+                          changeParts((current) =>
                             current.map((row) =>
                               row.partId === item.partId
                                 ? {
                                     ...row,
-                                    quantityRequired: Math.max(1, Number(e.target.value) || 1),
+                                    quantityRequired: Math.max(
+                                      1,
+                                      Math.floor(Number(e.target.value)) || 1,
+                                    ),
                                   }
                                 : row,
                             ),
@@ -639,7 +993,7 @@ export function AdminWorkOrderDetailPage() {
                       <button
                         className="danger-link"
                         onClick={() =>
-                          setPlanParts((current) =>
+                          changeParts((current) =>
                             current.filter((row) => row.partId !== item.partId),
                           )
                         }
@@ -655,48 +1009,81 @@ export function AdminWorkOrderDetailPage() {
               </div>
             </div>
           )}
-          {["CREATED", "ASSIGNED", "SCHEDULED"].includes(order.status) && !assignment && (
+          {["CREATED", "ASSIGNED", "SCHEDULED"].includes(order.status) && (
             <div className="dispatch-box">
-              <h3>派工建议</h3>
+              {partsDirty && <p role="status">配件计划已修改，请先保存再生成候选。</p>}
+              <h3>{assignment ? "改派维修人员" : "派工建议"}</h3>
+              <label className="dispatch-priority">
+                派工紧急程度
+                <select
+                  value={dispatchPriority}
+                  disabled={busy}
+                  onChange={(e) => setPriorityChoice({ id: order.id, value: e.target.value })}
+                >
+                  {Object.entries(priorityLabel).map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+                <small>
+                  当前为「{priorityLabel[order.priority]}」，确认{assignment ? "改派" : "派工"}
+                  时生效。目标完成时限从建单起算，紧急 2 小时、高 24 小时、中 48 小时、低 72 小时。
+                </small>
+              </label>
               <p>系统结合技能、可用时间、工作量、位置和配件准备情况生成候选人，管理员最终确认。</p>
               <div className="inline-form">
                 <input
                   type="datetime-local"
                   value={start}
-                  onChange={(e) => setStart(e.target.value)}
+                  disabled={busy}
+                  onChange={(e) => {
+                    setCandidates([]);
+                    setStart(e.target.value);
+                  }}
                 />
                 <button
                   className="primary-button small"
-                  disabled={busy}
+                  disabled={busy || !start || partsDirty}
                   onClick={() => void recommend()}
                 >
                   生成候选
                 </button>
               </div>
-              {candidates.map((c) => (
-                <div className="candidate-row" key={c.workerProfileId}>
-                  <div>
-                    <strong>
-                      #{c.rank} {c.worker.displayName}
-                    </strong>
-                    <small>
-                      技能 {c.skillScore} · 可用性 {c.availabilityScore} · 负载 {c.workloadScore} ·
-                      位置 {c.locationScore} · 配件 {c.partsReadinessScore}
-                    </small>
-                    <p className="candidate-reason">{dispatchReason(c)}</p>
+              {!partsDirty &&
+                candidates.map((c) => (
+                  <div className="candidate-row" key={c.workerProfileId}>
+                    <div>
+                      <strong>
+                        #{c.rank} {c.worker.displayName}
+                      </strong>
+                      <small>
+                        技能 {c.skillScore} · 可用性 {c.availabilityScore} · 负载 {c.workloadScore}{" "}
+                        · 位置 {c.locationScore} · 配件 {c.partsReadinessScore}
+                      </small>
+                      <p className="candidate-reason">{dispatchReason(c)}</p>
+                    </div>
+                    <b>{c.totalScore}</b>
+                    <button
+                      disabled={
+                        !c.eligible || busy || assignment?.workerProfile.id === c.workerProfileId
+                      }
+                      onClick={() => void assign(c)}
+                    >
+                      {assignment?.workerProfile.id === c.workerProfileId
+                        ? "当前人员"
+                        : assignment
+                          ? "确认改派"
+                          : "确认派工"}
+                    </button>
                   </div>
-                  <b>{c.totalScore}</b>
-                  <button disabled={!c.eligible || busy} onClick={() => void assign(c)}>
-                    确认派工
-                  </button>
-                </div>
-              ))}
+                ))}
             </div>
           )}
           {["COMPLETED", "PENDING_VERIFICATION"].includes(order.status) && (
             <div className="verification-box">
               <h3>管理员现场验收</h3>
-              <p>只有管理员现场核验通过后工单才进入 CLOSED；未通过会返回 IN_PROGRESS。</p>
+              <p>只有管理员现场核验通过后工单才进入“已关闭”状态，未通过则回到“维修中”。</p>
               <div>
                 <button
                   className="secondary-button"

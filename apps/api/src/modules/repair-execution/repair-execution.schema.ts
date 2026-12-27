@@ -23,6 +23,7 @@ export interface WaitForPartsInput {
 }
 
 export interface CompleteRepairInput {
+  version?: number;
   endedAt?: Date;
   workDescription: string;
   consumptions: Array<{
@@ -133,6 +134,7 @@ export function parseCompleteRepair(bodyValue: unknown): CompleteRepairInput {
   return {
     endedAt: optionalDate(body, "endedAt"),
     workDescription: requiredString(body, "workDescription"),
+    version: typeof body.version === "number" ? body.version : undefined,
     consumptions: parseConsumptions(body.consumptions),
   };
 }

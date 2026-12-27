@@ -33,7 +33,12 @@ export function LoginPage() {
     ["学生", "student1@dormfix.local"],
     ["管理员", "admin1@dormfix.local"],
     ["系统管理员", "system.admin@dormfix.local"],
-    ["维修人员", "worker.wang@dormfix.local"],
+    ["王师傅", "worker.wang@dormfix.local"],
+    ["李师傅", "worker.li@dormfix.local"],
+    ["赵师傅", "worker.zhao@dormfix.local"],
+    ["陈师傅", "worker.chen@dormfix.local"],
+    ["孙师傅", "worker.sun@dormfix.local"],
+    ["周师傅", "worker.zhou@dormfix.local"],
   ];
   return (
     <div className="login-page">
@@ -46,7 +51,7 @@ export function LoginPage() {
           </div>
         </div>
         <div className="login-copy">
-          <span className="eyebrow">Campus Maintenance · Smart Workflow</span>
+          <span className="eyebrow">校园维修 · 智能协作</span>
           <h1>
             从报修到验收，
             <br />
@@ -58,14 +63,14 @@ export function LoginPage() {
           <div className="login-features">
             <span>✓ 多角色权限</span>
             <span>✓ 智能派工建议</span>
-            <span>✓ Navi AI 导航</span>
+            <span>✓ Navi 智能导航</span>
             <span>✓ 外部系统同步</span>
           </div>
         </div>
       </section>
       <section className="login-panel">
         <form className="login-card" onSubmit={submit}>
-          <span className="eyebrow">Welcome back</span>
+          <span className="eyebrow">欢迎回来</span>
           <h2>登录 DormFix</h2>
           <p>使用你的校园维修服务账号继续。</p>
           <ErrorBox error={error} />
@@ -95,7 +100,12 @@ export function LoginPage() {
             <small>点击账号只填入邮箱，密码请从课程演示说明获取。</small>
             <div>
               {demos.map(([label, account]) => (
-                <button type="button" key={account} onClick={() => setEmail(account)}>
+                <button
+                  type="button"
+                  key={account}
+                  aria-pressed={email === account}
+                  onClick={() => setEmail(account)}
+                >
                   <b>{label}</b>
                   <span>{account}</span>
                 </button>

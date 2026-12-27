@@ -88,7 +88,7 @@ Write-Host "Dynamic estimate snapshot: $($createdWO.workOrder.estimatedDurationM
 
 Write-Host "`n[5/10] Pick a low-collision test time in the next 7 days" -ForegroundColor Cyan
 $dayOffset = Get-Random -Minimum 1 -Maximum 8
-$hour = Get-Random -Minimum 1 -Maximum 22
+$hour = Get-Random -InputObject @(1, 2, 5, 6, 7)
 $minute = if ((Get-Random -Minimum 0 -Maximum 2) -eq 0) { 0 } else { 30 }
 $desiredStart = [DateTime]::UtcNow.Date.AddDays($dayOffset).AddHours($hour).AddMinutes($minute)
 Write-Host "Desired start (UTC): $($desiredStart.ToString("o"))"

@@ -1,3 +1,6 @@
+import { targetHours } from "../work-order/work-order.service";
+import { ensureCalendar } from "../../integrations/calendar/mock-calendar.adapter";
+import { determinePartsReady } from "../repair-planning/repair-planning.service";
 import {
   AccountStatus,
   AssignmentStatus,
@@ -33,6 +36,7 @@ function roundScore(value: number) {
 }
 
 async function getDispatchableWorkOrder(workOrderId: string) {
+  await ensureCalendar(prisma);
   const workOrder = await prisma.workOrder.findUnique({
     where: { id: workOrderId },
     include: {
@@ -65,6 +69,8 @@ async function getDispatchableWorkOrder(workOrderId: string) {
     );
   }
 
+  if (!workOrder.assignments.length)
+    workOrder.repairPlan.partsReady = await determinePartsReady(prisma, workOrder.partRequirements);
   return workOrder;
 }
 
@@ -426,7 +432,7 @@ async function validateWorkerForSchedule(
   return worker;
 }
 
-async function reserveRequiredParts(
+export async function reserveRequiredParts(
   transaction: Prisma.TransactionClient,
   workOrderId: string,
   dormitoryId: string | null,
@@ -435,6 +441,7 @@ async function reserveRequiredParts(
     quantityRequired: number;
     required: boolean;
   }>,
+  additional = false,
 ) {
   const existing = await transaction.partReservation.findMany({
     where: {
@@ -442,7 +449,7 @@ async function reserveRequiredParts(
       status: ReservationStatus.RESERVED,
     },
   });
-  if (existing.length > 0) return existing;
+  if (!additional && existing.length > 0) return existing;
 
   const createdReservations = [];
 
@@ -465,10 +472,15 @@ async function reserveRequiredParts(
       if (available <= 0) continue;
 
       const quantity = Math.min(remaining, available);
-      await transaction.inventoryStock.update({
-        where: { id: stock.id },
+      const claim = await transaction.inventoryStock.updateMany({
+        where: {
+          id: stock.id,
+          quantityReserved: stock.quantityReserved,
+          quantityOnHand: { gte: stock.quantityReserved + quantity },
+        },
         data: { quantityReserved: { increment: quantity } },
       });
+      if (!claim.count) throw new HttpError(409, "INVENTORY_CHANGED", "库存已变化，请刷新后重试。");
       const reservation = await transaction.partReservation.create({
         data: {
           workOrderId,
@@ -501,13 +513,19 @@ export async function assignAndScheduleWorkOrder(
 ) {
   const workOrder = await getDispatchableWorkOrder(workOrderId);
 
-  if (workOrder.assignments.length > 0) {
-    throw new HttpError(
-      409,
-      "ACTIVE_ASSIGNMENT_EXISTS",
-      "This WorkOrder already has an active assignment. Reassignment will be handled in a later stage.",
-    );
-  }
+  const priority = input.priority ?? workOrder.priority;
+  const urgency = { LOW: "低", MEDIUM: "中", HIGH: "高", EMERGENCY: "紧急" }[priority];
+  const targetCompletionAt =
+    priority === workOrder.priority
+      ? workOrder.targetCompletionAt
+      : new Date(workOrder.createdAt.getTime() + targetHours(priority) * 3600000);
+  const previous = workOrder.assignments[0];
+  if (previous && !input.replaceAssignmentId)
+    throw new HttpError(409, "ACTIVE_ASSIGNMENT_EXISTS", "该工单已有派工，请刷新后选择改派。");
+  if (previous?.id !== input.replaceAssignmentId)
+    throw new HttpError(409, "ASSIGNMENT_CHANGED", "派工记录已变更，请刷新后重试。");
+  if (previous?.workerProfileId === input.workerProfileId)
+    throw new HttpError(409, "SAME_WORKER", "请选择另一位维修人员。");
 
   if (!workOrder.repairPlan?.partsReady) {
     throw new HttpError(
@@ -546,16 +564,50 @@ export async function assignAndScheduleWorkOrder(
       );
     }
 
+    await transaction.$queryRaw`SELECT id FROM "MaintenanceWorkerProfile" WHERE id=${worker.id} FOR UPDATE`;
+    if (
+      await transaction.workAssignment.count({
+        where: {
+          workerProfileId: worker.id,
+          status: "ACTIVE",
+          scheduledStartAt: { lt: scheduledEndAt },
+          scheduledEndAt: { gt: input.scheduledStartAt },
+        },
+      })
+    )
+      throw new HttpError(409, "WORKER_NOT_AVAILABLE", "该时段刚被占用，请重新生成候选。");
     const activeAssignment = await transaction.workAssignment.findFirst({
       where: { workOrderId, status: AssignmentStatus.ACTIVE },
-      select: { id: true },
+      select: { id: true, workerProfile: { select: { userId: true } } },
     });
+    if (activeAssignment?.id !== input.replaceAssignmentId)
+      throw new HttpError(409, "ASSIGNMENT_CHANGED", "派工记录已变更，请刷新后重试。");
     if (activeAssignment) {
-      throw new HttpError(
-        409,
-        "ACTIVE_ASSIGNMENT_EXISTS",
-        "This WorkOrder already has an active assignment. Reassignment will be handled in a later stage.",
-      );
+      await transaction.partRequest.updateMany({
+        where: {
+          workOrderId,
+          status: "PENDING",
+          requesterId: activeAssignment.workerProfile.userId,
+        },
+        data: {
+          status: "WITHDRAWN",
+          reviewedAt: new Date(),
+          decision: "工单已改派，原申请自动撤回",
+        },
+      });
+      await transaction.workAssignment.update({
+        where: { id: activeAssignment.id },
+        data: { status: AssignmentStatus.REASSIGNED, endedAt: new Date() },
+      });
+      await transaction.notification.create({
+        data: {
+          recipientId: activeAssignment.workerProfile.userId,
+          type: NotificationType.ASSIGNMENT,
+          title: "维修任务已改派",
+          body: workOrder.workOrderNo + " 已改派给其他维修人员，无需前往。",
+          route: "/worker/tasks",
+        },
+      });
     }
 
     const reservations = await reserveRequiredParts(
@@ -579,16 +631,15 @@ export async function assignAndScheduleWorkOrder(
 
     await transaction.repairPlan.update({
       where: { workOrderId },
-      data: {
-        scheduledStartAt: input.scheduledStartAt,
-        scheduledEndAt,
-      },
+      data: { partsReady: true, scheduledStartAt: input.scheduledStartAt, scheduledEndAt },
     });
 
     await transaction.workOrder.update({
       where: { id: workOrderId },
       data: {
         status: WorkOrderStatus.SCHEDULED,
+        priority,
+        targetCompletionAt,
         estimatedResolutionAt: scheduledEndAt,
       },
     });
@@ -620,7 +671,7 @@ export async function assignAndScheduleWorkOrder(
         recipientId: worker.userId,
         type: NotificationType.ASSIGNMENT,
         title: "新的维修任务",
-        body: `${workOrder.workOrderNo} 已安排给您，计划开始时间为 ${input.scheduledStartAt.toISOString()}。`,
+        body: `${workOrder.workOrderNo} 已安排给您，紧急程度：${urgency}，计划开始时间为 ${input.scheduledStartAt.toISOString()}。`,
         route: `/worker/tasks/${workOrderId}`,
       },
     });
@@ -645,11 +696,18 @@ export async function assignAndScheduleWorkOrder(
     await transaction.auditEvent.create({
       data: {
         actorId: actor.id,
-        action: "WORK_ORDER_ASSIGNED_AND_SCHEDULED",
+        action: previous ? "WORK_ORDER_REASSIGNED" : "WORK_ORDER_ASSIGNED_AND_SCHEDULED",
         entityType: "WorkOrder",
         entityId: workOrderId,
-        beforeData: { status: workOrder.status },
+        beforeData: {
+          priority: workOrder.priority,
+          targetCompletionAt: workOrder.targetCompletionAt?.toISOString() ?? null,
+          status: workOrder.status,
+          workerProfileId: previous?.workerProfileId ?? null,
+        },
         afterData: {
+          priority,
+          targetCompletionAt: targetCompletionAt?.toISOString() ?? null,
           status: WorkOrderStatus.SCHEDULED,
           workerProfileId: worker.id,
           scheduledStartAt: input.scheduledStartAt.toISOString(),
@@ -700,7 +758,9 @@ export async function getWorkerTasks(actor: RequestActor, includeCompleted = fal
   return prisma.workAssignment.findMany({
     where: {
       workerProfileId: profile.id,
-      ...(includeCompleted ? {} : { status: AssignmentStatus.ACTIVE }),
+      status: includeCompleted
+        ? { in: [AssignmentStatus.ACTIVE, AssignmentStatus.COMPLETED] }
+        : AssignmentStatus.ACTIVE,
     },
     orderBy: [{ scheduledStartAt: "asc" }, { assignedAt: "asc" }],
     include: {

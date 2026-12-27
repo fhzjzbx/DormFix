@@ -18,6 +18,16 @@ export function findWorkOrderDetail(workOrderId: string) {
         include: {
           request: {
             include: {
+              attachments: {
+                select: {
+                  id: true,
+                  originalName: true,
+                  mimeType: true,
+                  sizeBytes: true,
+                  createdAt: true,
+                  kind: true,
+                },
+              },
               requester: { select: { id: true, displayName: true, studentNumber: true } },
             },
           },

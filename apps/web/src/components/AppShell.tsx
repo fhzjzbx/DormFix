@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { NavLink, useLocation, useNavigate } from "react-router-dom";
+import { Link, matchPath, useLocation, useNavigate } from "react-router-dom";
 import { apiFetch, reportUiError } from "../app/api";
 import { useAuth } from "../app/auth";
 import type { UserRole } from "../app/types";
@@ -99,7 +99,7 @@ function Icon({ name }: { name: IconName }) {
   return <svg {...common}>{paths[name]}</svg>;
 }
 
-type NavItem = { to: string; label: string; icon: IconName; end?: boolean };
+type NavItem = { to: string; label: string; icon: IconName };
 
 function navForRole(role: UserRole): NavItem[] {
   if (role === "STUDENT")
@@ -123,6 +123,7 @@ function navForRole(role: UserRole): NavItem[] {
       { to: "/system/dashboard", label: "系统工作台", icon: "home" },
       { to: "/system/operations", label: "运行异常", icon: "alert" },
       { to: "/system/integrations", label: "外部同步", icon: "sync" },
+      { to: "/system/inventory", label: "库存管理", icon: "list" },
       { to: "/system/analytics", label: "运行统计", icon: "chart" },
       { to: "/system/audit", label: "审计日志", icon: "history" },
       { to: "/system/notifications", label: "通知中心", icon: "bell" },
@@ -133,9 +134,8 @@ function navForRole(role: UserRole): NavItem[] {
     { to: "/admin/work-orders", label: "工单管理", icon: "tool" },
     { to: "/admin/verification", label: "现场验收", icon: "shield" },
     { to: "/admin/operations", label: "异常任务", icon: "alert" },
-    { to: "/admin/integrations", label: "外部同步", icon: "sync" },
+    { to: "/admin/inventory", label: "库存管理", icon: "list" },
     { to: "/admin/analytics", label: "数据统计", icon: "chart" },
-    { to: "/admin/audit", label: "审计日志", icon: "history" },
     { to: "/admin/notifications", label: "通知中心", icon: "bell" },
   ];
 }
@@ -144,18 +144,43 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  const [low, setLow] = useState(0);
+  useEffect(() => {
+    if (user?.role !== "HOUSING_ADMIN" && user?.role !== "SYSTEM_ADMIN") return;
+    let active = true;
+    const check = () => {
+      void apiFetch<{ low: number }>("/inventory/alerts")
+        .then((r) => {
+          if (active) setLow(r.low);
+        })
+        .catch(reportUiError);
+    };
+    check();
+    window.addEventListener("dormfix-stock", check);
+    return () => {
+      active = false;
+      window.removeEventListener("dormfix-stock", check);
+    };
+  }, [user?.role, location.pathname]);
   const [unread, setUnread] = useState(0);
   const [search, setSearch] = useState("");
   const [uiError, setUiError] = useState<string | null>(null);
   const items = useMemo(() => (user ? navForRole(user.role) : []), [user]);
+  const activeItem = items
+    .filter((item) => matchPath({ path: item.to, end: false }, location.pathname))
+    .sort((a, b) => b.to.length - a.to.length)[0];
 
   useEffect(() => {
     let active = true;
-    apiFetch<{ unreadCount: number }>("/notifications/unread-count")
-      .then((data) => active && setUnread(data.unreadCount))
-      .catch(reportUiError);
+    const read = () =>
+      void apiFetch<{ unreadCount: number }>("/notifications/unread-count")
+        .then((data) => active && setUnread(data.unreadCount))
+        .catch(reportUiError);
+    read();
+    window.addEventListener("dormfix-read", read);
     return () => {
       active = false;
+      window.removeEventListener("dormfix-read", read);
     };
   }, [location.pathname]);
 
@@ -203,19 +228,25 @@ export function AppShell({ children }: { children: ReactNode }) {
         </button>
         <nav className="side-nav">
           {items.map((item) => (
-            <NavLink
+            <Link
               key={item.to}
               to={item.to}
-              className={({ isActive }) => `side-link ${isActive ? "active" : ""}`}
+              aria-current={item === activeItem ? "page" : undefined}
+              className={item === activeItem ? "side-link active" : "side-link"}
             >
               <span className="side-icon">
                 <Icon name={item.icon} />
               </span>
               <span>{item.label}</span>
+              {item.label === "库存管理" && low > 0 && (
+                <b className="nav-count" title={low + " 项库存需补货"}>
+                  {low}
+                </b>
+              )}
               {item.label === "通知中心" && unread > 0 && (
                 <b className="nav-count">{unread > 99 ? "99+" : unread}</b>
               )}
-            </NavLink>
+            </Link>
           ))}
         </nav>
         <div className="sidebar-footer">
@@ -223,7 +254,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <span>{user.displayName.slice(0, 1)}</span>
             <div>
               <strong>{user.displayName}</strong>
-              <small>{user.email}</small>
+              <small title={user.email}>{user.email}</small>
             </div>
           </div>
           <button

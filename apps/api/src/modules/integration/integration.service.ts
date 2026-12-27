@@ -1,3 +1,5 @@
+import { env } from "../../config/env";
+import { hashPassword } from "../auth/password";
 import {
   AccountStatus,
   ExternalEntityType,
@@ -320,6 +322,7 @@ async function syncHousing(jobId: string, counters: SyncCounters) {
 }
 
 async function syncStaff(jobId: string, counters: SyncCounters) {
+  // Provision demo passwords only for new mock identities in local development.
   const snapshot = await new MockStaffAdapter().fetchSnapshot();
 
   for (const sourceWorker of snapshot.workers) {
@@ -327,6 +330,7 @@ async function syncStaff(jobId: string, counters: SyncCounters) {
     try {
       const user = await prisma.user.upsert({
         where: { email: sourceWorker.email },
+
         update: {
           displayName: sourceWorker.displayName,
           role: UserRole.MAINTENANCE_WORKER,
@@ -334,7 +338,10 @@ async function syncStaff(jobId: string, counters: SyncCounters) {
         },
         create: {
           email: sourceWorker.email,
-          passwordHash: DEV_PASSWORD_PLACEHOLDER,
+          passwordHash:
+            env.nodeEnv === "development"
+              ? await hashPassword("DormFix123!")
+              : DEV_PASSWORD_PLACEHOLDER,
           displayName: sourceWorker.displayName,
           role: UserRole.MAINTENANCE_WORKER,
           status: sourceWorker.active ? AccountStatus.ACTIVE : AccountStatus.INACTIVE,
@@ -530,15 +537,7 @@ async function syncInventory(jobId: string, counters: SyncCounters) {
             active: true,
           },
         });
-        const existingStock = await prisma.inventoryStock.findUnique({
-          where: {
-            stock_part_location: {
-              inventoryLocationId: location.id,
-              partId: part.id,
-            },
-          },
-          select: { quantityReserved: true },
-        });
+        // The mock snapshot supplies opening balances only. Keep local usage and reservations.
         await prisma.inventoryStock.upsert({
           where: {
             stock_part_location: {
@@ -547,14 +546,13 @@ async function syncInventory(jobId: string, counters: SyncCounters) {
             },
           },
           update: {
-            quantityOnHand: sourceStock.quantityOnHand,
             reorderLevel: sourceStock.reorderLevel,
           },
           create: {
             inventoryLocationId: location.id,
             partId: part.id,
             quantityOnHand: sourceStock.quantityOnHand,
-            quantityReserved: existingStock?.quantityReserved ?? 0,
+            quantityReserved: 0,
             reorderLevel: sourceStock.reorderLevel,
           },
         });

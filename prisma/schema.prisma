@@ -396,6 +396,7 @@ model RequestStatusHistory {
 }
 
 model WorkOrder {
+  extraParts PartRequest[]
   id                         String          @id @default(uuid())
   workOrderNo                String          @unique
   createdById                String
@@ -916,4 +917,22 @@ model AuditEvent {
 
   @@index([entityType, entityId, createdAt])
   @@index([actorId, createdAt])
+}
+
+model PartRequest {
+  id String @id @default(uuid())
+  workOrderId String
+  requesterId String
+  partId String?
+  name String
+  unit String
+  quantity Int
+  reason String
+  status String @default("PENDING")
+  reviewerId String?
+  decision String?
+  createdAt DateTime @default(now())
+  reviewedAt DateTime?
+  workOrder WorkOrder @relation(fields:[workOrderId],references:[id],onDelete:Restrict)
+  @@index([workOrderId,status])
 }

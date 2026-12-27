@@ -121,7 +121,7 @@ export function AdminIntegrationsPage() {
       <PageTitle
         eyebrow="External Systems"
         title="外部系统同步"
-        description="通过 Adapter 同步住宿、人员技能、排班和库存主数据。"
+        description="同步住宿、人员技能、排班和配件目录。模拟库存仅在新建库存记录时设置初始数量，重复同步保留实际库存。"
       />
       <div className="integration-grid">
         {["HOUSING", "STAFF", "CALENDAR", "INVENTORY"].map((s) => (
@@ -162,14 +162,22 @@ export function AdminIntegrationsPage() {
 }
 
 export function AdminAuditPage() {
+  const [page, setPage] = useState(1),
+    [pages, setPages] = useState(1),
+    [action, setAction] = useState("");
   const [events, setEvents] = useState<Array<Record<string, unknown>>>([]);
   useEffect(() => {
-    apiFetch<{ items?: Array<Record<string, unknown>>; events?: Array<Record<string, unknown>> }>(
-      "/admin/audit-events?limit=50",
-    )
-      .then((r) => setEvents(r.items ?? r.events ?? []))
+    apiFetch<{
+      totalPages: number;
+      items?: Array<Record<string, unknown>>;
+      events?: Array<Record<string, unknown>>;
+    }>("/admin/audit-events?limit=25&page=" + page + "&action=" + encodeURIComponent(action))
+      .then((r) => {
+        setEvents(r.items ?? r.events ?? []);
+        setPages(r.totalPages);
+      })
       .catch(reportUiError);
-  }, []);
+  }, [page, action]);
   return (
     <>
       <PageTitle
@@ -178,10 +186,53 @@ export function AdminAuditPage() {
         description="关键派工、维修、验收、认证和 Navi 行为均可追踪。"
       />
       <section className="panel">
+        <div className="execution-actions">
+          <button
+            className="secondary-button"
+            disabled={page <= 1}
+            onClick={() => setPage(page - 1)}
+          >
+            上一页
+          </button>
+          {page} / {pages}
+          <button
+            className="secondary-button"
+            disabled={page >= pages}
+            onClick={() => setPage(page + 1)}
+          >
+            下一页
+          </button>
+          {action && (
+            <button
+              className="secondary-button"
+              onClick={() => {
+                setPage(1);
+                setAction("");
+              }}
+            >
+              清除筛选 · {displayChineseText(action)}
+            </button>
+          )}
+        </div>
         <div className="simple-rows audit">
           {events.map((e, i) => (
             <div key={String(e.id ?? i)}>
-              <strong>{displayChineseText(String(e.action ?? "EVENT"))}</strong>
+              <details>
+                <summary>{displayChineseText(String(e.action ?? "EVENT"))}</summary>
+                <p>
+                  {String((e.actor as { displayName?: string })?.displayName ?? "系统")} ·{" "}
+                  {String(e.entityId)}
+                </p>
+                <button
+                  className="secondary-button small"
+                  onClick={() => {
+                    setPage(1);
+                    setAction(String(e.action));
+                  }}
+                >
+                  只看此操作
+                </button>
+              </details>
               <span>
                 {displayChineseText(String(e.entityType ?? ""))} ·{" "}
                 {String(e.entityId ?? "").slice(0, 12)}
@@ -196,6 +247,7 @@ export function AdminAuditPage() {
 }
 
 export function AdminAnalyticsPage() {
+  const [keyword, setKeyword] = useState("");
   const [summary, setSummary] = useState<AnalyticsSummary | null>(null);
   const [error, setError] = useState<unknown>(null);
   useEffect(() => {
@@ -217,7 +269,7 @@ export function AdminAnalyticsPage() {
         <Metric
           label="累计报修"
           value={summary.totals.requests}
-          note="MaintenanceRequest"
+          note="学生提交的申请"
           tone="orange"
         />
         <Metric
@@ -234,8 +286,8 @@ export function AdminAnalyticsPage() {
         />
         <Metric
           label="估计平均误差"
-          value={`${summary.quality.meanAbsoluteEstimateErrorMinutes}m`}
-          note={`平均实际 ${summary.quality.averageActualRepairMinutes}m`}
+          value={`${summary.quality.meanAbsoluteEstimateErrorMinutes} 分钟`}
+          note={`已关闭样本 ${summary.quality.sampleCount} · 平均实际 ${summary.quality.averageActualRepairMinutes} 分钟`}
           tone="purple"
         />
       </div>
@@ -256,20 +308,29 @@ export function AdminAnalyticsPage() {
         </section>
         <section className="panel">
           <h2>动态维修时间学习</h2>
+          <input
+            type="search"
+            placeholder="查找类别或故障"
+            value={keyword}
+            onChange={(e) => setKeyword(e.target.value)}
+          />
           <div className="profile-list">
-            {summary.learnedProfiles.map((profile) => (
-              <div key={`${profile.category}-${profile.repairType}`}>
-                <div>
-                  <strong>{profile.repairType}</strong>
-                  <small>
-                    {profile.category} · 样本 {profile.sampleCount}
-                  </small>
+            {summary.learnedProfiles
+              .filter((p) => (p.category + p.repairType).includes(keyword.trim()))
+              .map((profile) => (
+                <div key={`${profile.category}-${profile.repairType}`}>
+                  <div>
+                    <strong>{profile.repairType}</strong>
+                    <small>
+                      {profile.category} · {profile.sampleCount ? "动态估时" : "初始估时"} · 样本{" "}
+                      {profile.sampleCount}
+                    </small>
+                  </div>
+                  <span>
+                    {profile.initialEstimateMinutes} → <b>{profile.currentEstimateMinutes} 分钟</b>
+                  </span>
                 </div>
-                <span>
-                  {profile.initialEstimateMinutes} → <b>{profile.currentEstimateMinutes} min</b>
-                </span>
-              </div>
-            ))}
+              ))}
           </div>
         </section>
       </div>
@@ -305,7 +366,7 @@ export function SystemAdminDashboardPage() {
     <>
       <div className="welcome-banner admin">
         <div>
-          <span className="eyebrow">System Governance</span>
+          <span className="eyebrow">系统管理</span>
           <h1>您好，{user?.displayName}！</h1>
           <p>查看平台运行、外部系统同步、统计与审计；业务受理和派工由后勤管理员负责。</p>
         </div>
@@ -320,7 +381,7 @@ export function SystemAdminDashboardPage() {
       </div>
       <ErrorBox error={error} />
       <div className="metric-grid">
-        <Metric label="外部映射" value={mappingCount} note="Integration mappings" tone="blue" />
+        <Metric label="外部映射" value={mappingCount} note="已关联的外部数据" tone="blue" />
         <Metric label="运行异常" value={issues.length} note="需检查的平台事件" tone="orange" />
         <Metric label="审计事件" value={auditCount} note="可追溯操作" tone="purple" />
         <Metric

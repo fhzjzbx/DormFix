@@ -18,7 +18,12 @@ export interface AuthSession {
   user: User;
 }
 
+interface LocationOptions {
+  trades: string[];
+  codes: string[];
+}
 export interface FormContext {
+  roomOptions: LocationOptions;
   occupancy: {
     id: string;
     room: {
@@ -28,7 +33,13 @@ export interface FormContext {
       dormitory: { id: string; code: string; name: string };
     };
   };
-  publicAreas: Array<{ id: string; code: string; name: string; floorNumber: number | null }>;
+  publicAreas: Array<{
+    options: LocationOptions;
+    id: string;
+    code: string;
+    name: string;
+    floorNumber: number | null;
+  }>;
   categories: Array<{
     id: string;
     code: string;
@@ -51,6 +62,8 @@ export interface WorkOrderLink {
     priority: string;
     estimatedDurationMinutes?: number;
     actualRepairDurationMinutes?: number | null;
+    repairPlan?: WorkOrderSummary["repairPlan"];
+    statusHistory?: WorkOrderSummary["statusHistory"];
     scheduledDurationMinutes?: number | null;
   };
 }
@@ -105,6 +118,7 @@ export interface MaintenanceRequest {
 }
 
 export interface WorkOrderSummary {
+  version?: number;
   id: string;
   workOrderNo: string;
   title: string;
@@ -122,6 +136,7 @@ export interface WorkOrderSummary {
   repairType?: {
     id: string;
     name: string;
+    code?: string;
     category?: { name: string };
     timeProfile?: { currentEstimateMinutes: number } | null;
   };
@@ -138,7 +153,7 @@ export interface WorkOrderSummary {
     skillsReady: boolean;
   } | null;
   requestLinks?: Array<{
-    request: { id: string; requestNo: string; title: string; requesterId?: string };
+    request: MaintenanceRequest;
   }>;
   assignments?: Array<{
     id: string;
@@ -158,7 +173,10 @@ export interface WorkOrderSummary {
     id: string;
     quantity: number;
     status: string;
-    stock: { part: { id: string; name: string }; inventoryLocation: { name: string } };
+    stock: {
+      part: { id: string; name: string; unit?: string };
+      inventoryLocation: { name: string };
+    };
   }>;
   repairRecords?: Array<{
     id: string;
@@ -167,6 +185,7 @@ export interface WorkOrderSummary {
     actualRepairMinutes?: number | null;
     result: string;
     workDescription: string;
+    partConsumptions?: Array<{ quantity: number; part: { name: string; unit: string } }>;
     pauseReason?: string | null;
   }>;
   verifications?: Array<{
@@ -254,8 +273,6 @@ export interface AttachmentInfo {
 }
 
 export interface DuplicateCandidate {
-  id: string;
-  requestNo: string;
   title: string;
   status: string;
   createdAt: string;
@@ -275,6 +292,7 @@ export interface PartCatalogItem {
 export interface AnalyticsSummary {
   totals: { requests: number; workOrders: number; closed: number; active: number };
   quality: {
+    sampleCount: number;
     averageActualRepairMinutes: number;
     meanAbsoluteEstimateErrorMinutes: number;
     onTimeClosureRate: number;

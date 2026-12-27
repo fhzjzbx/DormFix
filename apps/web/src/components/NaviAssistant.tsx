@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { apiFetch } from "../app/api";
+import { apiFetch, errorMessage } from "../app/api";
 import type { NaviResult } from "../app/types";
 
 export function NaviAssistant() {
@@ -41,7 +41,7 @@ export function NaviAssistant() {
         target: null,
         suggestions: [],
         requiresUserConfirmation: false,
-        message: error instanceof Error ? error.message : "Navi 暂时不可用。",
+        message: errorMessage(error),
       });
     } finally {
       setLoading(false);
@@ -60,16 +60,16 @@ export function NaviAssistant() {
       <button
         className="navi-fab"
         onClick={() => setOpen((value) => !value)}
-        aria-label="Navi AI 导航助手"
+        aria-label="Navi 智能导航助手"
       >
-        <span>AI</span>
+        <span>助手</span>
       </button>
       {open && (
         <section className="navi-panel">
           <header>
             <div>
               <strong>Navi 导航助手</strong>
-              <span>Beta</span>
+              <span>试用版</span>
               <small>只推荐有权限的页面，不执行业务写操作</small>
             </div>
             <button onClick={() => setOpen(false)}>×</button>

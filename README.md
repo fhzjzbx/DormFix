@@ -1,249 +1,101 @@
-# DormFix
+# DormFix · 宿舍报修管理系统
 
-DormFix 是一个面向高校宿舍的报修协调平台。它把学生提交的问题转化为可审核、可派工、可执行、可验收和可追踪的维修任务，覆盖学生、宿舍管理员、系统管理员和维修人员四类角色。
+DormFix 让学生、宿舍管理员和维修人员围绕同一张工单协作。学生可以查看自己的报修进度，管理员负责审核、派工和验收，维修人员记录工时和配件用量。系统管理员维护住宿、人员、排班和库存数据。
 
-项目基线为 **DormFix 1.4.0**。当前实现面向课程原型和答辩演示，已经完成从报修申请到工单关闭的主要业务闭环。
+例如，两名学生先后报修同一处走廊灯具。管理员可以把两份申请关联到同一张工单，即使工单已经派给师傅，也能保留每个人的报修记录。师傅只需处理一次，两名学生都能从各自的申请查看进度。
 
-## 项目解决的问题
+## 业务流程
 
-传统宿舍报修通常只记录一条文字申请，后续的审核、人员安排、配件准备、维修过程和验收结果容易分散在不同记录中。DormFix把这些信息组织在同一条工单链路中，让不同角色在同一个系统里协作。
+| 环节       | 主要操作                                                                                                           |
+| ---------- | ------------------------------------------------------------------------------------------------------------------ |
+| 学生报修   | 按寝室、电梯间、走廊、公共卫生间或茶水间选择故障，填写描述并上传照片。表单在当前浏览器按账号保存草稿。             |
+| 审核与关联 | 宿舍管理员核对位置、故障和证据，选择新建工单或关联已有工单。公共区域的重复提示仅展示问题名称、提交时间和处理状态。 |
+| 派工与排期 | 管理员确认配件计划，结合技能、班次、工作负荷、位置和库存选择师傅，设置低、中、高或紧急四档优先级。                 |
+| 维修与用料 | 师傅记录开工、暂停、恢复和完工。配件不足时可申请追加，管理员批准后预留库存。完工时按实际用量扣减，释放剩余预留。   |
+| 验收与返工 | 管理员现场验收，通过后关闭工单。需要返工时记录原因，师傅再次维修并提交验收。                                       |
 
-系统重点解决以下问题：
+寝室报修可以按 5 分钟间隔选择方便上门的时段。公共区域由管理员直接排期。系统按实际维修会话累计工时，关闭工单后更新同类故障的参考时长，历史工单保留原估时。
 
-- 学生如何提交包含位置、类别、描述和证据的报修申请。
-- 多个学生针对同一公共区域问题报修时，如何保留独立申请并共享维修工单。
-- 管理员如何根据人员技能、排班、工作负荷、位置和配件准备情况安排维修人员。
-- 维修人员如何记录开始、暂停、恢复、配件消耗和完成情况。
-- 管理员如何进行现场验收，并在失败后发起返工。
-- 学生如何查看维修进度和最终处理结果。
-- 系统如何通过通知、统计和审计记录复核每个关键动作。
+## 本地运行
 
-## 角色与主要功能
+安装 Node.js 22.12 或更高版本、npm 和 Docker Desktop。以下命令适用于 Windows PowerShell，使用 Docker Compose 启动 PostgreSQL 18，前后端直接在本机运行。
 
-### 学生
-
-- 查看当前入住和可报修位置。
-- 提交报修申请并上传证据。
-- 查看相似公共区域报修提示。
-- 查看自己的报修、关联工单和处理进度。
-- 接收审核、派工、维修完成、验收和关闭通知。
-
-### 宿舍管理员
-
-- 审核学生报修申请。
-- 将多个相关申请关联到一个共享工单。
-- 创建维修计划并确认所需配件。
-- 生成派工候选人及其评分理由。
-- 确认维修人员和预约时间。
-- 进行现场验收。
-- 验收失败时要求返工，验收通过后关闭工单。
-
-### 维修人员
-
-- 查看分配给自己的维修任务。
-- 查看问题位置、描述、证据和维修计划。
-- 开始、暂停、恢复和完成维修。
-- 记录实际使用的配件。
-- 接收新任务和返工通知。
-- 查看历史维修记录。
-
-### 系统管理员
-
-- 查看住宿、人员、排班和库存同步结果。
-- 查看运行统计、异常任务和审计日志。
-- 检查外部映射和同步任务。
-- 维护系统运行状态。
-- 不能审核学生报修、执行派工或进行维修验收。
-
-## 核心业务流程
-
-```text
-学生提交报修
-    ↓
-管理员审核申请
-    ↓
-创建或关联共享工单
-    ↓
-生成派工建议并确认维修人员
-    ↓
-维修人员开始、暂停、恢复并完成维修
-    ↓
-管理员验收
-    ├── 验收失败 → 返工 → 再次验收
-    └── 验收通过 → 关闭工单
-    ↓
-学生查看最终进度
-```
-
-`MaintenanceRequest` 和 `WorkOrder` 是两个不同的业务对象。报修申请保存学生的原始诉求和证据，工单负责组织维修人员、配件、时间和验收过程。多个独立申请可以关联到同一个共享工单，原始申请不会被删除。
-
-## 主要设计
-
-### 模块化单体架构
-
-前端使用 React、TypeScript 和 Vite，后端使用 Node.js、Express 和 TypeScript。业务代码按模块组织在同一个应用中，便于课程原型部署和事务处理。
-
-```text
-React / TypeScript / Vite
-        ↓
-Express REST API
-        ↓
-认证、权限、报修、工单、派工、维修、验收、通知、统计、审计
-        ↓
-Prisma
-        ↓
-PostgreSQL
-```
-
-住宿、人员、排班和库存通过可替换的 Adapter 接入。当前课程原型使用 Mock Adapter 验证同步和派工规则，核心业务服务不直接依赖某个学校系统的具体接口。
-
-### 派工推荐
-
-系统从以下维度生成候选人排序：
-
-- 技能匹配
-- 可用时间
-- 工作负荷
-- 位置匹配
-- 配件准备
-
-评分用于提供可解释的排序结果。技能不匹配、时间冲突和配件不可用等条件会作为硬约束处理，管理员仍然拥有最终确认权。
-
-### 维修时间学习
-
-系统只累计有效维修会话时间，暂停和等待配件不会被当作实际维修时间。工单关闭后，实际维修数据用于更新问题类别的估计时长，新工单保存创建时的估时快照。
-
-### 验收和审计
-
-维修人员提交完成后，工单进入待验收状态。只有管理员验收通过后，工单才可以关闭。失败验收会记录原因并触发返工。登录、报修、审核、派工、维修、暂停、恢复、完成、验收失败、返工和关闭都会写入审计事件。
-
-## 技术栈
-
-- React
-- TypeScript
-- Vite
-- Node.js
-- Express
-- PostgreSQL
-- Prisma
-- Docker Compose
-- npm workspaces
-- PowerShell验收脚本
-
-## 项目结构
-
-```text
-apps/web                 React 前端
-apps/api                 Express API 和业务模块
-prisma                   数据模型、迁移和种子数据
-scripts                  Windows 启动、验证和最终验收脚本
-docs                     架构、API、测试、AI反思和提交材料
-storage                  本地受控附件存储
-docker-compose.yml       PostgreSQL 开发数据库
-```
-
-## Windows 本地运行
-
-环境要求：
-
-- Windows PowerShell
-- Node.js 22.12 或更高版本
-- Docker Desktop
-- npm
-
-在项目根目录执行：
+### 首次启动
 
 ```powershell
-cd D:\DormFix
-Copy-Item .env.example .env
-npm install
-npm run db:up
-npm run db:migrate:deploy
-npm run db:generate
-npm run db:seed
-npm run dev
+git clone https://github.com/fhzjzbx/DormFix.git
+Set-Location DormFix
+npm.cmd ci
+npm.cmd run env:sync
+npm.cmd run db:up
+docker compose ps
 ```
 
-启动后访问：
+等到 `postgres` 的状态显示为 `healthy`，再初始化开发数据库。
 
-- Web：http://localhost:5173
-- API：http://localhost:3000
-- 健康检查：http://localhost:3000/api/health
+```powershell
+npm.cmd run db:generate
+npm.cmd run db:migrate:deploy
+npm.cmd run db:seed
+npm.cmd run dev
+```
 
-健康检查返回 `status: ok` 后，打开Web地址进行登录。
+打开 [Web 首页](http://localhost:5173) 登录。可通过 [API 健康检查](http://localhost:3000/api/health) 确认后端状态。默认端口为前端 `5173`、API `3000`、数据库 `5432`。
+
+### 再次启动与升级
+
+日常启动只需运行 `npm.cmd run db:up`，等数据库就绪后运行 `npm.cmd run dev`。按 `Ctrl+C` 停止前后端，使用 `npm.cmd run db:down` 停止数据库并保留数据卷。
+
+更新已有环境时，先备份数据库和附件，核对 `.env` 中的数据库连接。更新依赖后执行 `db:generate` 和 `db:migrate:deploy`。如需补齐演示账号、故障类型和配件目录，再对开发库运行 `db:seed`。该命令会更新部分演示账号的密码和状态。
 
 ## 本地演示账号
 
-本地种子账号统一使用开发密码 `DormFix123!`。
+下列账号由开发种子数据创建，默认密码为 `DormFix123!`，仅供本地演示。需要同时操作多个角色时，请使用不同的浏览器配置文件。
 
 | 角色       | 邮箱                         |
 | ---------- | ---------------------------- |
 | 学生       | `student1@dormfix.local`     |
 | 宿舍管理员 | `admin1@dormfix.local`       |
 | 系统管理员 | `system.admin@dormfix.local` |
-| 维修人员   | `worker.wang@dormfix.local`  |
-| 维修人员   | `worker.li@dormfix.local`    |
+| 王师傅     | `worker.wang@dormfix.local`  |
+| 李师傅     | `worker.li@dormfix.local`    |
+| 赵师傅     | `worker.zhao@dormfix.local`  |
+| 陈师傅     | `worker.chen@dormfix.local`  |
+| 孙师傅     | `worker.sun@dormfix.local`   |
+| 周师傅     | `worker.zhou@dormfix.local`  |
 
-这些账号只用于本地开发和演示，不要用于生产环境。
+## 项目结构
 
-## 验证项目
+前端使用 React、TypeScript 和 Vite。后端采用 Express 模块化单体架构，通过 Prisma 访问 PostgreSQL。住宿、人员、排班和库存同步使用本地模拟适配器。附件保存在本机受控目录。
 
-执行完整工程验证：
+| 路径                                                   | 内容                                         |
+| ------------------------------------------------------ | -------------------------------------------- |
+| [apps/web/src](apps/web/src)                           | 角色页面、导航、表单与样式                   |
+| [apps/api/src/modules](apps/api/src/modules)           | 报修、工单、派工、库存、维修和验收等业务逻辑 |
+| [apps/api/src/integrations](apps/api/src/integrations) | 外部数据适配器                               |
+| [prisma/schema.prisma](prisma/schema.prisma)           | 数据模型与约束                               |
+| [prisma/migrations](prisma/migrations)                 | 数据库迁移                                   |
+| [prisma/seed](prisma/seed)                             | 开发环境的基础数据与演示账号                 |
+| [scripts](scripts)                                     | 启动、环境检查和流程测试                     |
+| [apps/api/tests](apps/api/tests)                       | 单元测试和数据库集成测试                     |
+
+## 验证
+
+在项目根目录执行以下命令。完整验证会应用迁移并运行数据库集成测试，请先确认 `.env` 指向开发或测试数据库。
 
 ```powershell
-npm run verify
+npm.cmd run verify
 ```
 
-该命令包含数据库校验、Prisma Client生成、Lint、Prettier检查、类型检查、单元测试、数据库集成测试、生产构建和API启动检查。
+[持续集成](.github/workflows/ci.yml) 会在独立数据库上初始化数据，并检查 Prisma 模型、代码规范、格式、类型、单元测试、集成测试、构建和 API 启动。
 
-执行最终四角色验收：
+### 浏览器流程测试
+
+Windows 下需安装 PowerShell 7 和 Chrome。数据库连接须指向本机，账号需有建库权限。脚本创建独立的临时数据库，执行四角色业务流程和浏览器交互测试，结束后清理测试库。Chrome 安装在自定义位置时，可通过 `CHROME_PATH` 指定可执行文件。
 
 ```powershell
-npm run final:preflight
-npm run test:final
+npm.cmd run build
+node --import tsx scripts/verify-workflow.mjs
 ```
 
-通过时，终端最后会显示：
-
-```text
-FINAL E2E PASSED
-```
-
-当前已确认的最终E2E Run ID为 `1AE65961`。
-
-## 已完成范围与工程边界
-
-当前课程原型已经验证四角色业务闭环、外部同步边界、派工推荐、维修执行、失败验收、返工、通知、统计、审计和权限回归。
-
-以下内容仍属于后续生产化工作：
-
-- 真实学校住宿、人员、排班和库存系统API接入。
-- 生产级调度器、实时监控和告警。
-- 复杂采购、供应商和跨仓库流程。
-- 复杂维修人员改派和取消报修流程。
-- 大规模压力测试和真实学校系统联调。
-
-## 文档入口
-
-- `docs/architecture/architecture.md`：系统架构。
-- `docs/architecture/ADR/ADR-001-modular-monolith.md`：模块化单体决策记录。
-- `docs/architecture/TEACHER_FEEDBACK_TRACEABILITY.md`：教师反馈与系统设计的对应关系。
-- `docs/api/API_OVERVIEW.md`：API概览。
-- `docs/api/api-spec.md`：API细节。
-- `docs/database/data-dictionary.md`：数据库数据字典。
-- `docs/testing/test-plan.md`：测试计划。
-- `docs/testing/FINAL_ACCEPTANCE_TEST.md`：最终验收测试。
-- `docs/ai-reflection/ai-tools-reflection.md`：AI工具使用与反思。
-- `docs/final/FINAL_SUBMISSION_MANIFEST.md`：最终提交材料清单。
-
-## 数据和安全边界
-
-- 不要提交实际 `.env` 文件或真实密钥。
-- 不要提交 `node_modules`、`dist`、Prisma生成文件或运行时附件。
-- 不要在演示环境执行 `docker compose down -v`。
-- 不要执行 `prisma migrate reset`。
-- 不要使用 `git reset --hard` 覆盖现有工作。
-
-## 许可证和项目状态
-
-本项目是课程系统分析与设计项目，当前版本为课程原型和答辩演示版本。
+配置模板见 [.env.example](.env.example)。实际环境变量、上传附件和测试截图均保留在本地。
