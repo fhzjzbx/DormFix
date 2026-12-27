@@ -1,21 +1,43 @@
 import type { MaintenanceRequestStatus } from "../../generated/prisma/client";
 import { prisma } from "../../config/database";
 
-export function findActiveOccupancy(studentId: string) {
-  return prisma.occupancy.findFirst({
+const requesterFields = { id: true, email: true, displayName: true, studentNumber: true } as const;
+const roomDetails = { include: { floor: { include: { dormitory: true } } } } as const;
+
+function activeOccupancy(studentId: string) {
+  return {
     where: {
       studentId,
       active: true,
       OR: [{ endDate: null }, { endDate: { gte: new Date() } }],
     },
-    include: {
-      room: {
-        include: {
-          floor: { include: { dormitory: true } },
-        },
-      },
+    orderBy: { startDate: "desc" as const },
+  };
+}
+
+export function findActiveOccupancy(studentId: string) {
+  return prisma.occupancy.findFirst({
+    ...activeOccupancy(studentId),
+    include: { room: roomDetails },
+  });
+}
+
+export function findSubmissionOccupancy(studentId: string, privateRoom: boolean) {
+  const base = activeOccupancy(studentId);
+  const student = { select: requesterFields };
+  if (privateRoom) {
+    return prisma.occupancy.findFirst({
+      ...base,
+      select: { student, roomId: true, room: roomDetails },
+    });
+  }
+  return prisma.occupancy.findFirst({
+    ...base,
+    select: {
+      student,
+      roomId: true,
+      room: { select: { floor: { select: { dormitoryId: true } } } },
     },
-    orderBy: { startDate: "desc" },
   });
 }
 
@@ -23,12 +45,8 @@ export function findRequestById(requestId: string) {
   return prisma.maintenanceRequest.findUnique({
     where: { id: requestId },
     include: {
-      requester: { select: { id: true, email: true, displayName: true, studentNumber: true } },
-      room: {
-        include: {
-          floor: { include: { dormitory: true } },
-        },
-      },
+      requester: { select: requesterFields },
+      room: roomDetails,
       publicArea: { include: { dormitory: true, floor: true } },
       category: true,
       repairType: { include: { timeProfile: true } },

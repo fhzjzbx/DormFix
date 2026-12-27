@@ -11,6 +11,7 @@ import { HttpError } from "../../utils/http-error";
 import { retryUniqueNumber } from "../../utils/unique-number";
 import {
   findActiveOccupancy,
+  findSubmissionOccupancy,
   findRequestById,
   listAdminRequests,
   listStudentRequests,
@@ -34,7 +35,7 @@ export async function createMaintenanceRequest(
     throw new HttpError(403, "ROLE_FORBIDDEN", "Only students can submit maintenance requests.");
   }
 
-  const occupancy = await findActiveOccupancy(actor.id);
+  const occupancy = await findSubmissionOccupancy(actor.id, Boolean(input.roomId));
   if (!occupancy) {
     throw new HttpError(409, "ACTIVE_OCCUPANCY_NOT_FOUND", "An active occupancy is required.");
   }
@@ -47,13 +48,23 @@ export async function createMaintenanceRequest(
     );
   }
 
+  const [area, category, repairType] = await Promise.all([
+    input.publicAreaId
+      ? prisma.publicArea.findUnique({
+          where: { id: input.publicAreaId },
+          include: { dormitory: true, floor: true },
+        })
+      : null,
+    prisma.repairCategory.findUnique({ where: { id: input.categoryId } }),
+    input.repairTypeId
+      ? prisma.repairType.findUnique({
+          where: { id: input.repairTypeId },
+          include: { timeProfile: true },
+        })
+      : null,
+  ]);
   let options = locationOptions();
   if (input.publicAreaId) {
-    const area = await prisma.publicArea.findUnique({
-      where: { id: input.publicAreaId },
-      select: { id: true, code: true, name: true, dormitoryId: true, active: true },
-    });
-
     if (!area || !area.active) {
       throw new HttpError(404, "PUBLIC_AREA_NOT_FOUND", "The selected public area is unavailable.");
     }
@@ -68,7 +79,6 @@ export async function createMaintenanceRequest(
     }
   }
 
-  const category = await prisma.repairCategory.findUnique({ where: { id: input.categoryId } });
   if (!category || !category.active) {
     throw new HttpError(404, "CATEGORY_NOT_FOUND", "The selected repair category is unavailable.");
   }
@@ -76,7 +86,6 @@ export async function createMaintenanceRequest(
   if (!options.trades.includes(category.code))
     throw new HttpError(400, "LOCATION_CATEGORY_MISMATCH", "该位置不适用此维修类别，请重新选择。");
   if (input.repairTypeId) {
-    const repairType = await prisma.repairType.findUnique({ where: { id: input.repairTypeId } });
     if (!repairType || !repairType.active || repairType.categoryId !== input.categoryId) {
       throw new HttpError(
         400,
@@ -88,7 +97,7 @@ export async function createMaintenanceRequest(
       throw new HttpError(400, "LOCATION_TYPE_MISMATCH", "该位置不适用此具体问题，请重新选择。");
   }
 
-  const request = await retryUniqueNumber("requestNo", () =>
+  return retryUniqueNumber("requestNo", () =>
     prisma.$transaction(async (transaction) => {
       const created = await transaction.maintenanceRequest.create({
         data: {
@@ -106,7 +115,7 @@ export async function createMaintenanceRequest(
         },
       });
 
-      await transaction.requestStatusHistory.create({
+      const initialStatus = await transaction.requestStatusHistory.create({
         data: {
           requestId: created.id,
           toStatus: MaintenanceRequestStatus.SUBMITTED,
@@ -130,11 +139,21 @@ export async function createMaintenanceRequest(
         },
       });
 
-      return created;
+      // The creation receipt reflects this transaction. Later uploads and work orders
+      // are read through the detail endpoint, not part of the initial submission.
+      return {
+        ...created,
+        requester: occupancy.student,
+        room: input.roomId ? occupancy.room : null,
+        publicArea: area,
+        category,
+        repairType,
+        attachments: [],
+        statusHistory: [initialStatus],
+        workOrderLinks: [],
+      };
     }),
   );
-
-  return findRequestById(request.id);
 }
 
 export async function cancelRequest(actor: RequestActor, requestId: string) {

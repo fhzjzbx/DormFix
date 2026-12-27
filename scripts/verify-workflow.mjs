@@ -10,6 +10,13 @@ import assert from "node:assert/strict";
 import "dotenv/config";
 import pg from "pg";
 import express from "express";
+import {
+  fixtureStudents,
+  runLoad,
+  faultRecovery,
+  racePlan,
+  compareAlgorithms,
+} from "./poc-experiments.mjs";
 const require = createRequire(import.meta.url);
 const url = new URL(process.env.DATABASE_URL);
 assert(["localhost", "127.0.0.1"].includes(url.hostname));
@@ -42,6 +49,7 @@ try {
     windowsHide: true,
   });
   prisma = require("../apps/api/src/config/database.ts").prisma;
+  const students = await fixtureStudents(prisma, db);
   const api = require("../apps/api/src/app.ts").app;
   const web = express();
   web.use((req, res, next) => (req.path.startsWith("/api/") ? api(req, res, next) : next()));
@@ -60,13 +68,21 @@ try {
     server = web.listen(0, "127.0.0.1", done);
   });
   const origin = "http://127.0.0.1:" + server.address().port;
-  const env = { ...process.env, DORMFIX_TEST_API: origin + "/api", DORMFIX_TEST_WEB: origin };
+  const env = {
+    ...process.env,
+    DORMFIX_SECOND_STUDENT: students[0] + "@dormfix.local",
+    DORMFIX_TEST_API: origin + "/api",
+    DORMFIX_TEST_WEB: origin,
+  };
   const result = await promisify(execFile)(
     "pwsh.exe",
     ["-NoProfile", "-File", "scripts/test-final-e2e.ps1"],
     { env, windowsHide: true },
   );
-  console.log(result.stdout.slice(-800));
+  console.log(result.stdout.slice(-850));
+  assert.match(result.stdout, /Two students: shared progress/);
+  const summary = result.stdout.split("Final acceptance summary").at(-1).trim();
+  const results = { summary, algorithms: compareAlgorithms(), races: [], parts: {} };
   await promisify(execFile)(
     process.execPath,
     [
@@ -138,11 +154,15 @@ try {
       1,
       JSON.stringify(pair.map((r) => [r.status, r.data.error])),
     );
-    assert(pair.every((x) => x.status < 500));
+    assert(
+      pair.every((x) => x.ok || x.status === 409),
+      JSON.stringify(pair.map((x) => [x.status, x.data.error])),
+    );
     return pair.find((x) => x.ok).data;
   }
   const id = await newRequest();
-  const a = winner(await Promise.all([create(id), create(id)])).workOrder.id;
+  const creations = await Promise.all([create(id), create(id)]);
+  const a = winner(creations).workOrder.id;
   const b = (await create(await newRequest())).data.workOrder.id;
   const slot = new Date();
   slot.setUTCDate(slot.getUTCDate() + 5);
@@ -161,6 +181,13 @@ try {
   winner(assigned);
   const task = assigned[0].ok ? a : b;
   console.log("Concurrent creation and overlapping dispatch passed");
+  assert.equal(await prisma.requestWorkOrder.count({ where: { requestId: id, active: true } }), 1);
+  assert.equal(
+    await prisma.workAssignment.count({
+      where: { workerProfileId: wang.workerProfileId, scheduledStartAt: slot, status: "ACTIVE" },
+    }),
+    1,
+  );
   const late = await newRequest();
   await ok(base + "/" + task + "/requests/" + late, admin, {});
   assert.equal((await call(base + "/" + task + "/requests/" + late, admin, {})).status, 409);
@@ -176,40 +203,45 @@ try {
   const other = task === a ? b : a;
   slot.setUTCHours(3);
 
-  const race = await Promise.all([
-    assign(other),
-    call(
-      base + "/" + other + "/plan/parts",
-      admin,
-      { parts: [{ partId: partId, quantityRequired: 1, required: true }] },
-      "PUT",
-    ),
-  ]);
-  assert(
-    race.some((x) => x.ok) && race.every((x) => x.ok || x.status === 409),
-    JSON.stringify(race.map((x) => [x.status, x.data.error])),
-  );
-  if (!race[0].ok) assert((await assign(other)).ok);
+  const checkPlan = (order, round) =>
+    racePlan({
+      prisma,
+      order,
+      partId,
+      round,
+      assign,
+      change: () =>
+        call(
+          base + "/" + order + "/plan/parts",
+          admin,
+          { parts: [{ partId, quantityRequired: 3, required: true }] },
+          "PUT",
+        ),
+    });
+  results.races.push(await checkPlan(other, 0));
   const where = { workOrderId: other };
-  assert.equal(
-    await prisma.workOrderPartRequirement.count({ where }),
-    await prisma.partReservation.count({ where }),
-  );
   const assignment = await prisma.workAssignment.findFirstOrThrow({ where });
   const alternate = candidates.find((x) => x.workerProfileId !== wang.workerProfileId);
   assert(alternate, "No alternate");
   const worker = await login("worker.wang");
-  winner(
-    await Promise.all([
-      call(base + "/" + other + "/dispatch/assignments", admin, {
-        workerProfileId: alternate.workerProfileId,
-        scheduledStartAt: slot,
-        replaceAssignmentId: assignment.id,
-      }),
-      call("worker/tasks/" + other + "/execution/start", worker, {
-        workDescription: "检查照明线路",
-      }),
-    ]),
+  const changed = await Promise.all([
+    call(base + "/" + other + "/dispatch/assignments", admin, {
+      workerProfileId: alternate.workerProfileId,
+      scheduledStartAt: slot,
+      replaceAssignmentId: assignment.id,
+    }),
+    call("worker/tasks/" + other + "/execution/start", worker, {
+      workDescription: "检查照明线路",
+    }),
+  ]);
+  winner(changed);
+  const active = await prisma.workAssignment.findMany({
+    where: { workOrderId: other, status: "ACTIVE" },
+  });
+  assert.equal(active.length, 1);
+  assert.equal(
+    active[0].workerProfileId,
+    changed[0].ok ? alternate.workerProfileId : wang.workerProfileId,
   );
   console.log("Plan and reservation consistency, reassignment and start passed");
   const chrome = process.env.CHROME_PATH || "C:/Program Files/Google/Chrome/Application/chrome.exe";
@@ -266,7 +298,7 @@ try {
     }
     const evidence = async (name) => {
       if (process.env.DORMFIX_EVIDENCE !== "1") return;
-      const folder = "docs/testing/evidence";
+      const folder = process.env.DORMFIX_EVIDENCE_DIR || "docs/testing/evidence";
       fs.mkdirSync(folder, { recursive: true });
       fs.writeFileSync(
         folder + "/" + name + ".png",
@@ -362,16 +394,22 @@ try {
     ).partId;
     await requestPart(second, 1);
     await refresh(2);
-    assert.equal(
-      await js(
-        '[...document.querySelectorAll(".consumption-box input")].reduce((n,x)=>n+Number(x.value),0)',
-      ),
-      2,
+    const values = await js(
+      'Object.fromEntries([...document.querySelectorAll(".consumption-box [data-part-id]")].map(el=>[el.dataset.partId,Number(el.querySelector("input").value)]))',
     );
+    assert.deepEqual(values, { [partId]: 2, [second]: 0 });
     const balance = async () =>
       (await prisma.inventoryStock.aggregate({ where: { partId }, _sum: { quantityOnHand: true } }))
         ._sum.quantityOnHand;
     const before = await balance();
+    const extraBalance = async () =>
+      (
+        await prisma.inventoryStock.aggregate({
+          where: { partId: second },
+          _sum: { quantityOnHand: true },
+        })
+      )._sum.quantityOnHand;
+    const beforeExtra = await extraBalance();
     await evidence("worker-parts");
     await ok("worker/tasks/" + task + "/execution/complete", worker, {
       endedAt: new Date(Date.now() + 600000),
@@ -392,6 +430,22 @@ try {
       )._sum.quantity,
       2,
     );
+    assert.equal(await extraBalance(), beforeExtra);
+    assert.equal(
+      await prisma.partConsumption.count({
+        where: { partId: second, repairRecord: { workOrderId: task } },
+      }),
+      0,
+    );
+    results.parts = {
+      before,
+      after: await balance(),
+      used: 2,
+      extraUsed: 0,
+      beforeExtra,
+      afterExtra: await extraBalance(),
+      reservedAfter: 0,
+    };
     console.log("Automatic stock decrement and ledger match 2 units");
     console.log("Parts withdrawal, approval, refresh, consumption and release passed");
     await ok("requests", student, {
@@ -558,8 +612,29 @@ try {
     await sleep(800);
     if (proc.exitCode === null) proc.kill();
   }
+  for (let round = 1; round < 8; round++) {
+    slot.setUTCDate(slot.getUTCDate() + 1);
+    const fresh = await create(await newRequest());
+    assert(fresh.ok);
+    results.races.push(await checkPlan(fresh.data.workOrder.id, round));
+  }
+  results.housing = await faultRecovery(prisma, require);
+  results.load = await runLoad({
+    prisma,
+    students,
+    login,
+    call,
+    publicAreaId,
+    categoryId,
+    repairTypeId,
+  });
+  results.pairs = [creations, assigned, changed].map((pair) => pair.map((x) => x.status));
+  results.finishedAt = new Date().toISOString();
+  console.log(JSON.stringify(results.races), results.housing, results.load.summary);
+  if (process.env.DORMFIX_POC_OUTPUT)
+    fs.writeFileSync(process.env.DORMFIX_POC_OUTPUT, JSON.stringify(results, null, 2));
 } catch (e) {
-  console.error(e.stdout?.slice(-300), e.stderr?.slice(-700) || e.message);
+  console.error(e.stack?.slice(0, 700), e.stdout?.slice(-300), e.stderr?.slice(-700) || e.message);
   process.exitCode = 1;
 } finally {
   server?.close();

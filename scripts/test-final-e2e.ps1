@@ -1,4 +1,5 @@
 $ErrorActionPreference = "Stop"
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 $Api = if ($env:DORMFIX_TEST_API) { $env:DORMFIX_TEST_API } else { "http://localhost:3000/api" }
 $Web = if ($env:DORMFIX_TEST_WEB) { $env:DORMFIX_TEST_WEB } else { "http://localhost:5173" }
 $Password = "DormFix123!"
@@ -81,8 +82,8 @@ Assert-True ($null -ne $part.id) "A stocked part is required."
 
 $preferredStart = [DateTime]::UtcNow.Date.AddDays(1).AddHours(9)
 $preferredEnd = $preferredStart.AddHours(3)
-function New-PublicRequest([string]$Suffix) {
-  return Invoke-Json POST "$Api/requests" $student @{
+function New-PublicRequest([string]$Suffix,$Reporter=$student) {
+  return Invoke-Json POST "$Api/requests" $Reporter @{
     publicAreaId=$area.id
     categoryId=$electrical.id
     repairTypeId=$repairType.id
@@ -119,9 +120,19 @@ $match = @($duplicates.candidates | Where-Object { $_.createdAt -eq $r1.request.
 Assert-True ($match.Count -gt 0) "Duplicate hint missing for current submission."
 Assert-True (-not ($match[0].PSObject.Properties.Name -contains 'id') -and -not ($match[0].PSObject.Properties.Name -contains 'requestNo')) "Unexpected identifier in duplicate hint."
 
-$r2 = New-PublicRequest "B"
+$secondStudent = if ($env:DORMFIX_SECOND_STUDENT) { Login $env:DORMFIX_SECOND_STUDENT } else { $student }
+$r2 = New-PublicRequest "B" $secondStudent
 $r2Id = [string]$r2.request.id
 Assert-True ($r2Id -ne $r1Id) "Independent requests must have different ids."
+if ($env:DORMFIX_SECOND_STUDENT) {
+  $uploadB = Invoke-Json POST "$Api/attachments/request/$r2Id" $secondStudent @{
+    originalName="final-e2e-$RunId-B.png"
+    mimeType="image/png"
+    base64Data=$png
+    kind="REQUEST_EVIDENCE"
+  }
+  Assert-True ($uploadB.attachment.id -and $uploadB.attachment.id -ne $upload.attachment.id) "Evidence must be independent."
+}
 Write-Host "[6/20] Administrator accepts both independent requests" -ForegroundColor Cyan
 foreach ($requestId in @($r1Id,$r2Id)) {
   $reviewed = Invoke-Json PATCH "$Api/admin/requests/$requestId/review" $admin @{
@@ -253,6 +264,26 @@ $historical = Invoke-Json GET "$Api/admin/work-orders/$workOrderId" $admin
 Assert-True ([int]$historical.workOrder.estimatedDurationMinutes -eq $oldEstimate) "Historical WorkOrder estimate was mutated."
 Assert-True ([int]$historical.workOrder.actualRepairDurationMinutes -eq 60) "Historical actual duration is incorrect."
 
+if ($env:DORMFIX_SECOND_STUDENT) {
+  Assert-True ($student.user.id -ne $secondStudent.user.id) "Must use two students"
+  $ownA = (Invoke-Json GET "$Api/requests/$r1Id" $student).request
+  $ownB = (Invoke-Json GET "$Api/requests/$r2Id" $secondStudent).request
+  foreach ($own in @($ownA,$ownB)) {
+    Assert-True ($own.workOrderLinks.Count -eq 1 -and $own.workOrderLinks[0].workOrder.id -eq $workOrderId -and $own.workOrderLinks[0].workOrder.status -eq "CLOSED") "Shared progress must be visible"
+  }
+  Expect-Status { Invoke-Json GET "$Api/requests/$r1Id" $secondStudent } 404 "B reads A"
+  Expect-Status { Invoke-Json GET "$Api/requests/$r2Id" $student } 404 "A reads B"
+  $photoA = "$Api/attachments/$($upload.attachment.id)"
+  $photoB = "$Api/attachments/$($uploadB.attachment.id)"
+  foreach ($photo in @(@{url=$photoA; owner=$student},@{url=$photoB; owner=$secondStudent})) {
+    $file = Invoke-WebRequest -UseBasicParsing -Uri $photo.url -Headers (Headers $photo.owner)
+    Assert-True ($file.StatusCode -eq 200 -and [Convert]::ToBase64String($file.Content) -eq $png) "Owner must retain the original evidence after closure."
+  }
+  Expect-Status { Invoke-WebRequest -UseBasicParsing -Uri $photoA -Headers (Headers $secondStudent) } 404 "B reads A evidence"
+  Expect-Status { Invoke-WebRequest -UseBasicParsing -Uri $photoB -Headers (Headers $student) } 404 "A reads B evidence"
+  Write-Host "Evidence after closure: both owners 200 with original bytes, both cross-reads 404"
+  Write-Host "Two students: shared progress and two private request checks passed"
+}
 Write-Host "[13/20] Notification center and read-state behavior" -ForegroundColor Cyan
 $studentNotifications = Invoke-Json GET "$Api/notifications" $student
 Assert-True ($studentNotifications.items.Count -gt 0) "Student should have workflow notifications."

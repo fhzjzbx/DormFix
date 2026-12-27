@@ -366,7 +366,7 @@ export function WorkerTaskDetailPage() {
                 按实际用量填写。确认报告维修完成后，系统自动扣减在库数量、登记出库并释放未用预留，无需手动出库。数量不足时，请在下方申请追加。
               </p>
               {reservedParts(order).map((item) => (
-                <label key={item.id}>
+                <label key={item.id} data-part-id={item.id}>
                   <span>
                     {item.name}
                     <small>

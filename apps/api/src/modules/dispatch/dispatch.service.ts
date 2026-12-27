@@ -19,13 +19,7 @@ import { dayRangeInTimeZone } from "../../utils/time-zone";
 import { findWorkOrderDetail } from "../work-order/work-order.repository";
 import type { AssignWorkOrderInput, GenerateDispatchRecommendationInput } from "./dispatch.schema";
 
-const SCORE_WEIGHTS = {
-  skill: 0.4,
-  availability: 0.25,
-  workload: 0.2,
-  location: 0.1,
-  partsReadiness: 0.05,
-} as const;
+import { scoreDispatch, SCORE_WEIGHTS } from "./score";
 
 function addMinutes(value: Date, minutes: number) {
   return new Date(value.getTime() + minutes * 60_000);
@@ -251,13 +245,13 @@ export async function generateDispatchRecommendations(
         : 75;
       const partsReadinessScore = workOrder.repairPlan?.partsReady ? 100 : 0;
 
-      const totalScore = roundScore(
-        skill.score * SCORE_WEIGHTS.skill +
-          availabilityScore * SCORE_WEIGHTS.availability +
-          workload.score * SCORE_WEIGHTS.workload +
-          locationScore * SCORE_WEIGHTS.location +
-          partsReadinessScore * SCORE_WEIGHTS.partsReadiness,
-      );
+      const totalScore = scoreDispatch({
+        skill: skill.score,
+        availability: availabilityScore,
+        workload: workload.score,
+        location: locationScore,
+        partsReadiness: partsReadinessScore,
+      });
 
       const eligible =
         skill.missingSkillIds.length === 0 &&
