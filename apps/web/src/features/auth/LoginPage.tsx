@@ -51,21 +51,13 @@ export function LoginPage() {
           </div>
         </div>
         <div className="login-copy">
-          <span className="eyebrow">校园维修 · 智能协作</span>
+          <span className="eyebrow">校园维修服务</span>
           <h1>
-            从报修到验收，
+            宿舍里的小问题，
             <br />
-            让每一步都清晰可追踪。
+            有人接手，有处跟进。
           </h1>
-          <p>
-            统一学生报修、管理员派工、维修执行、配件协同与现场验收，并通过历史维修数据持续校准预计维修时间。
-          </p>
-          <div className="login-features">
-            <span>✓ 多角色权限</span>
-            <span>✓ 智能派工建议</span>
-            <span>✓ Navi 智能导航</span>
-            <span>✓ 外部系统同步</span>
-          </div>
+          <p>学生提交报修，宿管安排师傅上门。维修进度和验收结果，都能在这里查看。</p>
         </div>
       </section>
       <section className="login-panel">
@@ -80,6 +72,7 @@ export function LoginPage() {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               type="email"
+              placeholder="请输入校园账号邮箱"
               autoComplete="username"
             />
           </label>
@@ -89,6 +82,7 @@ export function LoginPage() {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               type="password"
+              placeholder="请输入密码"
               autoComplete="current-password"
             />
           </label>
@@ -103,6 +97,7 @@ export function LoginPage() {
                 <button
                   type="button"
                   key={account}
+                  title={account}
                   aria-pressed={email === account}
                   onClick={() => setEmail(account)}
                 >
