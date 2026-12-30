@@ -1,6 +1,12 @@
 import type { AuthSession } from "./types";
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:3000/api";
+const configured = import.meta.env.VITE_API_BASE_URL;
+const API_BASE_URL =
+  !configured ||
+  (/^https?:\/\/(localhost|127\.0\.0\.1):3000\/api\/?$/.test(configured) &&
+    !["localhost", "127.0.0.1"].includes(location.hostname))
+    ? "/api"
+    : configured;
 const STORAGE_KEY = "dormfix.session.v1";
 
 export class ApiError extends Error {

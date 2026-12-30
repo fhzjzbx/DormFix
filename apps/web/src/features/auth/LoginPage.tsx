@@ -15,12 +15,20 @@ export function LoginPage() {
     if (user) navigate(homeForRole(user.role), { replace: true });
   }, [user, navigate]);
 
-  async function submit(event: FormEvent) {
+  const mobileDemo =
+    import.meta.env.DEV &&
+    import.meta.env.VITE_MOBILE_DEMO === "true" &&
+    window.matchMedia("(max-width: 820px), (pointer: coarse)").matches;
+  function submit(event: FormEvent) {
     event.preventDefault();
+    void signIn(email, password);
+  }
+  async function signIn(account: string, credential: string) {
+    if (loading) return;
     setLoading(true);
     setError(null);
     try {
-      const current = await login(email, password);
+      const current = await login(account, credential);
       navigate(homeForRole(current.role), { replace: true });
     } catch (err) {
       setError(err);
@@ -91,7 +99,11 @@ export function LoginPage() {
           </button>
           <div className="demo-box">
             <strong>演示账号</strong>
-            <small>点击账号只填入邮箱，密码请从课程演示说明获取。</small>
+            <small>
+              {mobileDemo
+                ? "点击下方演示账号直接登录。"
+                : "点击账号只填入邮箱，密码请从课程演示说明获取。"}
+            </small>
             <div>
               {demos.map(([label, account]) => (
                 <button
@@ -99,7 +111,11 @@ export function LoginPage() {
                   key={account}
                   title={account}
                   aria-pressed={email === account}
-                  onClick={() => setEmail(account)}
+                  disabled={loading}
+                  onClick={() => {
+                    setEmail(account);
+                    if (mobileDemo) void signIn(account, "DormFix123!");
+                  }}
                 >
                   <b>{label}</b>
                   <span>{account}</span>

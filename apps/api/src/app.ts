@@ -30,6 +30,11 @@ app.use(
     allowedHeaders: ["Authorization", "Content-Type"],
   }),
 );
+// Base64 expands each image by roughly one third. Allow space for JSON metadata.
+app.use(
+  "/api/attachments",
+  express.json({ limit: 4 * Math.ceil(env.attachmentMaxBytes / 3) + 65536 }),
+);
 app.use(express.json({ limit: "8mb" }));
 
 app.get("/", (_request, response) => {

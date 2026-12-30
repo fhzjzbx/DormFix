@@ -3,12 +3,21 @@ import { getActor } from "../../types/auth";
 import { requireRouteParam } from "../../utils/route-param";
 import { parseAssignWorkOrder, parseGenerateDispatchRecommendation } from "./dispatch.schema";
 import {
+  directRoster,
   assignAndScheduleWorkOrder,
   generateDispatchRecommendations,
   getLatestDispatchRecommendation,
   getWorkerTasks,
 } from "./dispatch.service";
 
+export async function rosterController(req: Request, res: Response) {
+  res.json({
+    workers: await directRoster(
+      requireRouteParam(req.params.id, "id"),
+      parseGenerateDispatchRecommendation(req.body),
+    ),
+  });
+}
 export async function generateDispatchRecommendationsController(
   request: Request,
   response: Response,

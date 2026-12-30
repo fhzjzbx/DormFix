@@ -127,6 +127,8 @@ export interface WorkOrderSummary {
   status: string;
   estimatedDurationMinutes: number;
   scheduledDurationMinutes?: number | null;
+  workerEstimateMinutes?: number | null;
+  workerReportedMinutes?: number | null;
   actualRepairDurationMinutes?: number | null;
   targetCompletionAt?: string | null;
   estimatedResolutionAt?: string | null;

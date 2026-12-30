@@ -221,6 +221,8 @@ export function WorkerTaskDetailPage() {
   const [order, setOrder] = useState<WorkOrderSummary | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
+  const [estimate, setEstimate] = useState("");
+  const [reported, setReported] = useState("");
   const [desc, setDesc] = useState("");
   const [consumptions, setConsumptions] = useState<Record<string, number>>({});
   const latest = useRef(0);
@@ -248,6 +250,8 @@ export function WorkerTaskDetailPage() {
   };
   useEffect(() => {
     setDesc("");
+    setEstimate("");
+    setReported("");
     setOrder(null);
     setError(null);
     void load(false);
@@ -288,13 +292,17 @@ export function WorkerTaskDetailPage() {
       if (name === "complete")
         body = {
           workDescription: desc,
+          workerReportedMinutes: reported ? Number(reported) : undefined,
           version: order?.version,
           consumptions: Object.entries(consumptions)
             .filter(([, quantity]) => quantity > 0)
             .map(([partId, quantity]) => ({ partId, quantity })),
         };
       else if (name === "start" || name === "resume")
-        body = { workDescription: desc.trim() || undefined };
+        body = {
+          workerEstimateMinutes: name === "start" && estimate ? Number(estimate) : undefined,
+          workDescription: desc.trim() || undefined,
+        };
       await apiFetch(`/worker/tasks/${id}/execution/${name}`, {
         method: "POST",
         body: JSON.stringify(body),
@@ -326,9 +334,15 @@ export function WorkerTaskDetailPage() {
       <div className="detail-grid">
         <section className="panel">
           <div className="detail-info">
+            {order.workerEstimateMinutes && (
+              <Info label="师傅现场预估" value={order.workerEstimateMinutes + " 分钟"} />
+            )}
+            {order.workerReportedMinutes && (
+              <Info label="师傅实报" value={order.workerReportedMinutes + " 分钟"} />
+            )}
             <Info label="预计维修" value={`${order.estimatedDurationMinutes} 分钟`} />
             <Info
-              label="实际累计"
+              label="系统计时"
               value={
                 order.actualRepairDurationMinutes
                   ? `${order.actualRepairDurationMinutes} 分钟`
@@ -349,6 +363,44 @@ export function WorkerTaskDetailPage() {
               </p>
             ))}
           <h2>维修执行</h2>
+          {(["ASSIGNED", "SCHEDULED"].includes(order.status) || running) && (
+            <div className="field-minutes">
+              <label>
+                {running ? "实际用时（分钟，选填）" : "现场预计（分钟，选填）"}
+                <input
+                  type="number"
+                  min="1"
+                  max="1440"
+                  inputMode="numeric"
+                  disabled={busy}
+                  value={running ? reported : estimate}
+                  onChange={(e) => (running ? setReported : setEstimate)(e.target.value)}
+                  placeholder={
+                    running
+                      ? "留空使用系统计时"
+                      : "计划 " + order.estimatedDurationMinutes + " 分钟"
+                  }
+                />
+              </label>
+              <div className="field-actions">
+                {[15, 30, 45, 60, 90].map((m) => (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    key={m}
+                    onClick={() => (running ? setReported : setEstimate)(String(m))}
+                  >
+                    {m} 分
+                  </button>
+                ))}
+              </div>
+              <small>
+                {running
+                  ? "完工时填累计工时，含返工、扣除暂停。验收后按实报 70% 和计时 30% 更新学习样本。"
+                  : "按现场判断填写，开工时记录，原预约保持不变。"}
+              </small>
+            </div>
+          )}
           <label>
             维修说明
             <textarea

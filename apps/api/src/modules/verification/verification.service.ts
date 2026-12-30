@@ -168,6 +168,7 @@ export async function verifyWorkOrder(
       workOrderId,
       repairTypeId: workOrder.repairTypeId,
       actualDurationMinutes,
+      workerReportedMinutes: workOrder.workerReportedMinutes,
       verifiedAt,
     });
 

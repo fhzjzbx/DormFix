@@ -1,6 +1,7 @@
 import { HttpError } from "../../utils/http-error";
 
 export interface StartRepairInput {
+  workerEstimateMinutes?: number;
   startedAt?: Date;
   workDescription?: string;
 }
@@ -23,6 +24,7 @@ export interface WaitForPartsInput {
 }
 
 export interface CompleteRepairInput {
+  workerReportedMinutes?: number;
   version?: number;
   endedAt?: Date;
   workDescription: string;
@@ -95,9 +97,16 @@ function parseConsumptions(value: unknown): CompleteRepairInput["consumptions"] 
   });
 }
 
+function minutes(value: unknown) {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 1440)
+    throw new HttpError(400, "INVALID_DURATION", "工时请填写 1 至 1440 的整数分钟。");
+  return value;
+}
 export function parseStartRepair(bodyValue: unknown): StartRepairInput {
   const body = readObject(bodyValue);
   return {
+    workerEstimateMinutes: minutes(body.workerEstimateMinutes),
     startedAt: optionalDate(body, "startedAt"),
     workDescription: optionalString(body, "workDescription"),
   };
@@ -135,6 +144,7 @@ export function parseCompleteRepair(bodyValue: unknown): CompleteRepairInput {
     endedAt: optionalDate(body, "endedAt"),
     workDescription: requiredString(body, "workDescription"),
     version: typeof body.version === "number" ? body.version : undefined,
+    workerReportedMinutes: minutes(body.workerReportedMinutes),
     consumptions: parseConsumptions(body.consumptions),
   };
 }

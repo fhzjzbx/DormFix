@@ -8,6 +8,7 @@ export async function updateRepairTimeProfileFromVerifiedWorkOrder(
     workOrderId: string;
     repairTypeId: string;
     actualDurationMinutes: number;
+    workerReportedMinutes?: number | null;
     verifiedAt: Date;
   },
 ) {
@@ -47,14 +48,20 @@ export async function updateRepairTimeProfileFromVerifiedWorkOrder(
       profileId: profile.id,
       algorithm: { not: "OUTLIER_REJECTED" },
     },
-    select: { actualDurationMinutes: true },
+    select: { learningMinutes: true, actualDurationMinutes: true },
   });
+  const learningMinutes =
+    params.workerReportedMinutes == null
+      ? params.actualDurationMinutes
+      : Math.round((7 * params.workerReportedMinutes + 3 * params.actualDurationMinutes) / 10);
   const learning = calculateDurationLearning({
     currentEstimateMinutes: profile.currentEstimateMinutes,
     sampleCount: profile.sampleCount,
     configuredAlpha: profile.ewmaAlpha,
-    actualDurationMinutes: params.actualDurationMinutes,
-    historicalAcceptedDurations: historicalSamples.map((sample) => sample.actualDurationMinutes),
+    actualDurationMinutes: learningMinutes,
+    historicalAcceptedDurations: historicalSamples.map(
+      (sample) => sample.learningMinutes ?? sample.actualDurationMinutes,
+    ),
   });
 
   const profileUpdated = await transaction.repairTimeProfile.updateMany({
@@ -83,6 +90,7 @@ export async function updateRepairTimeProfileFromVerifiedWorkOrder(
     data: {
       profileId: profile.id,
       sourceWorkOrderId: params.workOrderId,
+      learningMinutes,
       oldEstimateMinutes: oldEstimate,
       actualDurationMinutes: params.actualDurationMinutes,
       newEstimateMinutes: learning.newEstimateMinutes,

@@ -350,7 +350,7 @@ export async function startRepair(
         status: workOrder.status,
         assignments: { some: { status: "ACTIVE", workerProfile: { userId: actor.id } } },
       },
-      data: { version: { increment: 1 } },
+      data: { workerEstimateMinutes: input.workerEstimateMinutes, version: { increment: 1 } },
     });
     if (!claim.count) throw new HttpError(409, "ORDER_CHANGED", "工单或派工已变化，请刷新后重试。");
     await transaction.repairRecord.create({
@@ -634,6 +634,7 @@ export async function completeRepair(
       data: {
         status: WorkOrderStatus.COMPLETED,
         actualRepairDurationMinutes: total,
+        workerReportedMinutes: input.workerReportedMinutes ?? null,
         version: { increment: 1 },
       },
     });

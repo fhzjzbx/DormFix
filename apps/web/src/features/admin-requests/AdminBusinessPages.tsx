@@ -594,6 +594,53 @@ export function AdminWorkOrderDetailPage() {
   useEffect(() => {
     void load();
   }, [id]);
+  type Person = {
+    workerProfileId: string;
+    worker: { displayName: string };
+    reason: string;
+    local: boolean;
+  };
+  const [people, setPeople] = useState<Person[]>([]);
+  const [notice, setNotice] = useState("");
+  useEffect(() => {
+    let current = true;
+    setPeople([]);
+    setNotice("");
+    if (
+      !order ||
+      order.id !== id ||
+      partsDirty ||
+      !start ||
+      !["CREATED", "ASSIGNED", "SCHEDULED"].includes(order.status)
+    )
+      return;
+    if (!(Date.parse(start) > Date.now())) {
+      setNotice("请选择未来的上门时间");
+      return;
+    }
+    setNotice("正在查班…");
+    const timer = setTimeout(() => {
+      void apiFetch<{ workers: Person[] }>("/admin/work-orders/" + id + "/dispatch/roster", {
+        method: "POST",
+        body: JSON.stringify({ desiredStartAt: new Date(start).toISOString() }),
+      })
+        .then((r) => {
+          if (current) {
+            setPeople(r.workers);
+            setNotice(
+              r.workers.some((p) => !p.reason) ? "" : "暂无可派人员，请检查班次、时间和配件。",
+            );
+          }
+        })
+        .catch(() => {
+          if (current) setNotice("查班失败，请重新选择时间或检查人员配置。");
+        });
+    }, 200);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [id, start, order, partsDirty]);
   async function recommend() {
     if (!id) return;
     setBusy(true);
@@ -610,7 +657,7 @@ export function AdminWorkOrderDetailPage() {
       setBusy(false);
     }
   }
-  async function assign(candidate: DispatchCandidate) {
+  async function assign(candidate: { workerProfileId: string; worker: { displayName: string } }) {
     const slot = Date.parse(start);
     if (!Number.isFinite(slot) || slot <= new Date().getTime())
       return setError(new Error("请选择未来的派工时间。"));
@@ -780,9 +827,15 @@ export function AdminWorkOrderDetailPage() {
         <section className="panel">
           <div className="detail-info four">
             <Info label="优先级" value={priorityLabel[order.priority] ?? order.priority} />
+            {order.workerEstimateMinutes && (
+              <Info label="师傅现场预估" value={order.workerEstimateMinutes + " 分钟"} />
+            )}
+            {order.workerReportedMinutes && (
+              <Info label="师傅实报" value={order.workerReportedMinutes + " 分钟"} />
+            )}
             <Info label="动态预计" value={`${order.estimatedDurationMinutes} 分钟`} />
             <Info
-              label="实际维修"
+              label="系统计时"
               value={
                 order.actualRepairDurationMinutes
                   ? `${order.actualRepairDurationMinutes} 分钟`
@@ -1011,8 +1064,8 @@ export function AdminWorkOrderDetailPage() {
           )}
           {["CREATED", "ASSIGNED", "SCHEDULED"].includes(order.status) && (
             <div className="dispatch-box">
-              {partsDirty && <p role="status">配件计划已修改，请先保存再生成候选。</p>}
-              <h3>{assignment ? "改派维修人员" : "派工建议"}</h3>
+              {partsDirty && <p role="status">配件计划已修改，请先保存再派工。</p>}
+              <h3>{assignment ? "改派维修人员" : "直接派工"}</h3>
               <label className="dispatch-priority">
                 派工紧急程度
                 <select
@@ -1031,9 +1084,10 @@ export function AdminWorkOrderDetailPage() {
                   时生效。目标完成时限从建单起算，紧急 2 小时、高 24 小时、中 48 小时、低 72 小时。
                 </small>
               </label>
-              <p>系统结合技能、可用时间、工作量、位置和配件准备情况生成候选人，管理员最终确认。</p>
+              <p>选择上门时间，直接点选当班师傅。本楼人员优先显示，多人可选时也可生成评分候选。</p>
               <div className="inline-form">
                 <input
+                  aria-label="派工上门时间"
                   type="datetime-local"
                   value={start}
                   disabled={busy}
@@ -1049,6 +1103,24 @@ export function AdminWorkOrderDetailPage() {
                 >
                   生成候选
                 </button>
+              </div>
+              <div className="field-actions" aria-live="polite">
+                {notice}
+                {!partsDirty &&
+                  people.map((p) => (
+                    <button
+                      type="button"
+                      className={p.reason ? "secondary-button" : "primary-button"}
+                      key={p.workerProfileId}
+                      disabled={busy || !!p.reason}
+                      onClick={() => void assign(p)}
+                    >
+                      {p.reason ? "" : assignment ? "改派给" : "派给"}
+                      {p.worker.displayName}
+                      {p.local ? " · 本楼" : ""}
+                      {p.reason ? " · " + p.reason : ""}
+                    </button>
+                  ))}
               </div>
               {!partsDirty &&
                 candidates.map((c) => (

@@ -410,6 +410,8 @@ model WorkOrder {
   estimatedDurationMinutes   Int
   scheduledDurationMinutes   Int?
   actualRepairDurationMinutes Int?
+  workerEstimateMinutes Int?
+  workerReportedMinutes Int?
   estimatedResolutionAt      DateTime?
   targetCompletionAt         DateTime?
   version                    Int             @default(1)
@@ -634,6 +636,7 @@ model RepairTimeProfileUpdate {
   sourceWorkOrderId     String?  @unique
   oldEstimateMinutes    Int
   actualDurationMinutes Int
+  learningMinutes Int?
   newEstimateMinutes    Int
   sampleCountAfter      Int
   algorithm             String   @default("EWMA")

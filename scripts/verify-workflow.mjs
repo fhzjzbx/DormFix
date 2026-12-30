@@ -177,6 +177,13 @@ try {
       workerProfileId: w.workerProfileId,
       scheduledStartAt: slot,
     });
+  const roster = await ok(base + "/" + b + "/dispatch/roster", admin, { desiredStartAt: slot });
+  assert(
+    roster.workers.some(
+      (person) => person.workerProfileId === wang.workerProfileId && !person.reason,
+    ),
+  );
+  assert.equal(await prisma.workAssignment.count({ where: { workOrderId: b } }), 0);
   const assigned = await Promise.all([assign(a), assign(b)]);
   winner(assigned);
   const task = assigned[0].ok ? a : b;
@@ -329,6 +336,7 @@ try {
     }
     console.log("All six Chrome login buttons passed");
     await send("Page.navigate", { url: origin + "/worker/tasks/" + task });
+    await until(click("45 分"));
     await until(click("开始维修"));
     assert(await js('document.body.innerText.includes("走廊灯具闪烁")'));
     await until(
@@ -349,6 +357,8 @@ try {
     await js(click("刷新审批与预留") + ".click()");
     await until('document.querySelector(".consumption-box input")?.max==="3"');
     console.log("Scheduled task: 1 planned + 2 approved = 3 available");
+    await js(click("45 分") + ".click()");
+    await until('document.querySelector(".field-minutes input").value==="45"');
     await js(click("开始维修") + ".click()");
     await until(click("暂停"));
     await js(
@@ -412,6 +422,7 @@ try {
     const beforeExtra = await extraBalance();
     await evidence("worker-parts");
     await ok("worker/tasks/" + task + "/execution/complete", worker, {
+      workerReportedMinutes: 20,
       endedAt: new Date(Date.now() + 600000),
       workDescription: "已修复并测试",
       consumptions: [{ partId, quantity: 2 }],
@@ -488,6 +499,15 @@ try {
     }
     console.log("Admin cancellation of rejection and failed verification passed");
     await ok(base + "/" + task + "/verification", admin, { result: "PASSED", notes: "验收通过" });
+    const observed = await prisma.workOrder.findUniqueOrThrow({ where: { id: task } });
+    assert.equal(observed.workerEstimateMinutes, 45);
+    assert.equal(observed.workerReportedMinutes, 20);
+    const sample = await prisma.repairTimeProfileUpdate.findUniqueOrThrow({
+      where: { sourceWorkOrderId: task },
+    });
+    assert.equal(sample.actualDurationMinutes, observed.actualRepairDurationMinutes);
+    assert.equal(sample.learningMinutes, Math.round((140 + 3 * sample.actualDurationMinutes) / 10));
+    console.log("Direct roster and field duration feedback passed");
     await send("Page.reload", {});
     await until(
       'document.body.innerText.includes("已关闭") && document.body.innerText.includes("王师傅")',

@@ -170,11 +170,7 @@ async function calculateWorkloadScore(
   };
 }
 
-export async function generateDispatchRecommendations(
-  actor: RequestActor,
-  workOrderId: string,
-  input: GenerateDispatchRecommendationInput,
-) {
+async function loadRoster(workOrderId: string, input: GenerateDispatchRecommendationInput) {
   const workOrder = await getDispatchableWorkOrder(workOrderId);
   const durationMinutes = workOrder.scheduledDurationMinutes ?? workOrder.estimatedDurationMinutes;
   const desiredEndAt = addMinutes(input.desiredStartAt, durationMinutes);
@@ -222,6 +218,58 @@ export async function generateDispatchRecommendations(
     throw new HttpError(409, "NO_ACTIVE_WORKERS", "No active maintenance workers are available.");
   }
 
+  return { workers, workOrder, durationMinutes, desiredEndAt, requiredSkillIds, dormitoryId };
+}
+export async function directRoster(
+  workOrderId: string,
+  input: GenerateDispatchRecommendationInput,
+) {
+  const { workers, workOrder, desiredEndAt, requiredSkillIds, dormitoryId } = await loadRoster(
+    workOrderId,
+    input,
+  );
+  const active = await prisma.workAssignment.findFirst({
+    where: { workOrderId, status: "ACTIVE" },
+  });
+  return workers
+    .map((w) => {
+      const local = !!dormitoryId && w.homeDormitoryId === dormitoryId;
+      const qualified = requiredSkillIds.every((id) =>
+        w.skills.some(
+          (s) =>
+            s.skillId === id &&
+            s.certified &&
+            (!s.validUntil || s.validUntil >= input.desiredStartAt),
+        ),
+      );
+      const reason =
+        active?.workerProfileId === w.id
+          ? "当前负责人"
+          : !qualified
+            ? "缺少所需资质"
+            : w.assignments.length
+              ? "已有任务"
+              : !calculateAvailabilityScore(w.availability, 0, input.desiredStartAt, desiredEndAt)
+                ? "不在班"
+                : !workOrder.repairPlan?.partsReady
+                  ? "配件待备齐"
+                  : "";
+      return { workerProfileId: w.id, worker: { displayName: w.user.displayName }, local, reason };
+    })
+    .sort(
+      (a, b) =>
+        Number(!!a.reason) - Number(!!b.reason) ||
+        Number(b.local) - Number(a.local) ||
+        a.worker.displayName.localeCompare(b.worker.displayName, "zh"),
+    );
+}
+export async function generateDispatchRecommendations(
+  actor: RequestActor,
+  workOrderId: string,
+  input: GenerateDispatchRecommendationInput,
+) {
+  const { workers, workOrder, durationMinutes, desiredEndAt, requiredSkillIds, dormitoryId } =
+    await loadRoster(workOrderId, input);
   const scored = await Promise.all(
     workers.map(async (worker) => {
       const skill = calculateSkillScore(requiredSkillIds, worker.skills, input.desiredStartAt);

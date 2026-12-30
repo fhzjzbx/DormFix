@@ -1,3 +1,4 @@
+import { preparePhoto } from "./preparePhoto";
 import { draft, VisitTime } from "./RequestTools";
 import { useRef } from "react";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
@@ -170,6 +171,7 @@ export function StudentNewRequestPage() {
   const navigate = useNavigate();
   const [context, setContext] = useState<FormContext | null>(null);
   const [error, setError] = useState<unknown>(null);
+  const [processing, setProcessing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [createdId, setCreatedId] = useState("");
   const [fileWarning, setFileWarning] = useState("");
@@ -319,18 +321,23 @@ export function StudentNewRequestPage() {
     };
   }, [isOther, form.locationType, form.publicAreaId, form.repairTypeId]);
 
-  function selectFiles(list: FileList | null) {
-    const picked: File[] = [...files],
+  async function selectFiles(list: FileList | null) {
+    const incoming = Array.from(list ?? []);
+    if (!incoming.length || processing || saving) return;
+    setProcessing(true);
+    const picked = [...files],
       warnings: string[] = [];
-    for (const file of Array.from(list ?? [])) {
-      let reason = "";
-      if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) reason = "格式不支持";
-      else if (!file.size) reason = "空文件";
-      else if (file.size > 5 * 1024 * 1024) reason = "超过 5 MB";
-      else if (picked.length >= 5) reason = "最多上传 5 张";
-      if (reason) warnings.push(file.name + "（" + reason + "）");
-      else picked.push(file);
+    for (const file of incoming) {
+      try {
+        if (picked.length >= 5) throw new Error("最多上传 5 张");
+        picked.push(await preparePhoto(file));
+      } catch (error) {
+        warnings.push(
+          file.name + "（" + (error instanceof Error ? error.message : "图片处理失败") + "）",
+        );
+      }
     }
+    setProcessing(false);
     setFiles(picked);
     setFileWarning(warnings.length ? "以下图片未选入：" + warnings.join("、") : "");
   }
@@ -339,7 +346,8 @@ export function StudentNewRequestPage() {
     setSaving(true);
     setError(null);
     try {
-      for (const file of pending) {
+      for (const original of pending) {
+        const file = await preparePhoto(original);
         await apiFetch("/attachments/request/" + id, {
           method: "POST",
           body: JSON.stringify({
@@ -360,7 +368,7 @@ export function StudentNewRequestPage() {
   }
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (!context || saving || createdId) return;
+    if (!context || saving || processing || createdId) return;
     const { preferredDate, preferredStart, preferredEnd } = form;
     if (form.locationType === "room" && (preferredDate || preferredStart || preferredEnd)) {
       if (!preferredDate || !preferredStart || !preferredEnd)
@@ -436,7 +444,12 @@ export function StudentNewRequestPage() {
         <section className="panel form-panel">
           <div className="draft-line">
             <span role="status">{notice}</span>
-            <button disabled={saving} type="button" className="text-button" onClick={discard}>
+            <button
+              disabled={saving || processing}
+              type="button"
+              className="text-button"
+              onClick={discard}
+            >
               清空草稿
             </button>
           </div>
@@ -645,21 +658,37 @@ export function StudentNewRequestPage() {
           <FormSection
             no="4"
             title="现场图片"
-            note="最多 5 张 PNG/JPEG/WebP，每张不超过 5 MB；图片仅对有权访问该报修的用户开放。"
+            note="最多 5 张 PNG/JPEG/WebP，每张超过 5 MB 自动压缩；图片仅对有权访问该报修的用户开放。"
           >
-            <label className="upload-box">
-              选择图片
-              <input
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                multiple
-                onChange={(e) => {
-                  selectFiles(e.target.files);
-                  e.target.value = "";
-                }}
-              />
-              <span>{files.length ? `已选择 ${files.length} 张` : "点击选择现场图片"}</span>
-            </label>
+            <div className="field-actions">
+              <label className="photo-picker">
+                从相册选择
+                <input
+                  type="file"
+                  disabled={processing || saving}
+                  accept="image/png,image/jpeg,image/webp"
+                  multiple
+                  onChange={(e) => {
+                    void selectFiles(e.target.files);
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+              <label className="photo-picker">
+                现场拍照
+                <input
+                  type="file"
+                  disabled={processing || saving}
+                  accept="image/*"
+                  capture="environment"
+                  onChange={(e) => {
+                    void selectFiles(e.target.files);
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+            </div>
+            {processing && <p role="status">正在处理图片，请稍候…</p>}
             {fileWarning && (
               <div role="alert" className="error-box">
                 {fileWarning}
@@ -667,13 +696,18 @@ export function StudentNewRequestPage() {
             )}
             {files.length > 0 && (
               <div className="file-list">
+                <span role="status">已选择 {files.length} 张</span>
                 {files.map((file, index) => (
-                  <div key={`${file.name}-${file.size}`}>
-                    <strong>{file.name}</strong>
+                  <div key={index + "-" + file.name + "-" + file.size}>
+                    <strong>
+                      <PhotoPreview file={file} />
+                      {file.name}
+                    </strong>
                     <small>{Math.round(file.size / 1024)} KB</small>
                     <button
                       type="button"
                       className="text-button"
+                      disabled={processing || saving}
                       onClick={() => setFiles((current) => current.filter((_, i) => i !== index))}
                     >
                       移除
@@ -700,10 +734,17 @@ export function StudentNewRequestPage() {
             </FormSection>
           )}
           <div className="form-actions">
-            <Link className="secondary-button" to="/student/requests">
+            <Link
+              className="secondary-button"
+              to="/student/requests"
+              aria-disabled={processing}
+              onClick={(e) => {
+                if (processing) e.preventDefault();
+              }}
+            >
               保存并离开
             </Link>
-            <button className="primary-button" disabled={saving || !context}>
+            <button className="primary-button" disabled={saving || processing || !context}>
               {saving ? "正在提交…" : "提交报修"}
             </button>
           </div>
@@ -823,46 +864,52 @@ export function StudentRequestDetailPage() {
           </div>
           <div className="description-box">{displayChineseText(item.description)}</div>
           {item.status === "SUBMITTED" && (item.attachments?.length ?? 0) < 5 && (
-            <label>
-              补传图片（每张不超过 5 MB）
-              <input
-                type="file"
-                disabled={adding}
-                accept="image/png,image/jpeg,image/webp"
-                onChange={async (e) => {
-                  const file = e.target.files?.[0];
-                  e.target.value = "";
-                  if (!file) return;
-                  setAdding(true);
-                  setCancelError(null);
-                  try {
-                    if (
-                      !["image/png", "image/jpeg", "image/webp"].includes(file.type) ||
-                      !file.size ||
-                      file.size > 5242880
-                    )
-                      throw new Error("请选择不超过 5 MB 的有效图片。");
-                    await apiFetch("/attachments/request/" + item.id, {
-                      method: "POST",
-                      body: JSON.stringify({
-                        originalName: file.name,
-                        mimeType: file.type,
-                        kind: "REQUEST_EVIDENCE",
-                        base64Data: await fileToBase64(file),
-                      }),
-                    });
-                    setItem(
-                      (await apiFetch<{ request: MaintenanceRequest }>("/requests/" + item.id))
-                        .request,
-                    );
-                  } catch (err) {
-                    setCancelError(err);
-                  } finally {
-                    setAdding(false);
-                  }
-                }}
-              />
-            </label>
+            <div>
+              补传图片（超过 5 MB 自动压缩）
+              <div className="field-actions">
+                {[false, true].map((camera) => (
+                  <label className="photo-picker" key={String(camera)}>
+                    {camera ? "现场拍照" : "从相册选择"}
+                    <input
+                      type="file"
+                      disabled={adding}
+                      capture={camera ? "environment" : undefined}
+                      accept={camera ? "image/*" : "image/png,image/jpeg,image/webp"}
+                      onChange={async (e) => {
+                        const original = e.target.files?.[0];
+                        e.target.value = "";
+                        if (!original) return;
+                        setAdding(true);
+                        setCancelError(null);
+                        try {
+                          const file = await preparePhoto(original);
+                          await apiFetch("/attachments/request/" + item.id, {
+                            method: "POST",
+                            body: JSON.stringify({
+                              originalName: file.name,
+                              mimeType: file.type,
+                              kind: "REQUEST_EVIDENCE",
+                              base64Data: await fileToBase64(file),
+                            }),
+                          });
+                          setItem(
+                            (
+                              await apiFetch<{ request: MaintenanceRequest }>(
+                                "/requests/" + item.id,
+                              )
+                            ).request,
+                          );
+                        } catch (err) {
+                          setCancelError(err);
+                        } finally {
+                          setAdding(false);
+                        }
+                      }}
+                    />
+                  </label>
+                ))}
+              </div>
+            </div>
           )}
           {item.attachments?.length ? (
             <>
@@ -936,4 +983,22 @@ export function StudentRequestDetailPage() {
       </div>
     </>
   );
+}
+
+function PhotoPreview({ file }: { file: File }) {
+  const [src, setSrc] = useState("");
+  useEffect(() => {
+    const url = URL.createObjectURL(file);
+    setSrc(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+  return src ? (
+    <img
+      src={src}
+      alt="现场照片预览"
+      width="56"
+      height="56"
+      style={{ objectFit: "cover", verticalAlign: "middle", marginRight: 8, borderRadius: 8 }}
+    />
+  ) : null;
 }

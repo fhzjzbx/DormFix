@@ -2852,3 +2852,88 @@ body {
     transition: none;
   }
 }
+
+.field-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin-block: 12px;
+  overflow-wrap: anywhere;
+}
+.field-minutes {
+  padding: 16px;
+  background: #f3f7ff;
+  border-radius: 16px;
+  margin-bottom: 16px;
+}
+.field-actions .photo-picker,
+.field-minutes button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 14px;
+  min-height: 44px;
+  background: white;
+  color: #154eac;
+  border: 1px solid #abc5eb;
+  border-radius: 12px;
+  cursor: pointer;
+  font: inherit;
+}
+.photo-picker input[type="file"] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+.photo-picker:focus-within {
+  outline: 3px solid #2866c7;
+}
+@media (max-width: 820px) {
+  body :is(input, select, textarea) {
+    font-size: 16px;
+    max-width: 100%;
+    min-width: 0;
+  }
+  body :is(button, select, input:not([type="checkbox"], [type="radio"])) {
+    min-height: 44px;
+  }
+  .field-actions button,
+  .execution-actions button,
+  .field-actions .photo-picker {
+    flex: 1 1 126px;
+    white-space: normal;
+    height: auto;
+  }
+  .dispatch-box .inline-form,
+  .execution-actions,
+  .dispatch-box .candidate-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .dispatch-box .inline-form input,
+  .dispatch-box .candidate-row > div {
+    flex: 1 1 210px;
+    min-width: 0;
+  }
+  .file-list strong,
+  .detail-info,
+  .dispatch-box,
+  .field-minutes {
+    overflow-wrap: anywhere;
+    min-width: 0;
+  }
+  .file-list > div {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  main {
+    padding-bottom: calc(90px + env(safe-area-inset-bottom));
+  }
+}
